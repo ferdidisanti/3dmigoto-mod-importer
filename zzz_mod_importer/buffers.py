@@ -141,6 +141,9 @@ def _blend_16(raw):
 
 
 def _blend_8_bytes(raw):
+    # The rigid format below also has stride 8; its second field is a plain 0/1
+    if (np.ascontiguousarray(raw[:, 4:]).view("<u4") <= 1).all():
+        return None
     return raw[:, :4].astype(np.float32) / 255.0, raw[:, 4:].astype(np.uint32)
 
 
@@ -162,7 +165,10 @@ BLEND_LAYOUTS = {
 def decode_blend(raw):
     """Returns (weights, indices, semantics) or None if it is not blend data."""
     for fn, sems in BLEND_LAYOUTS.get(raw.shape[1], []):
-        w, i = fn(raw)
+        got = fn(raw)
+        if got is None:
+            continue
+        w, i = got
         used = i[w > 0] if w.shape == i.shape else i
         with np.errstate(all="ignore"):
             total = w.sum(axis=1)
