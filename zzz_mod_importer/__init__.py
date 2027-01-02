@@ -3,7 +3,7 @@
 bl_info = {
     "name": "ZZZ Mod Importer (3DMigoto / ZZMI)",
     "author": "ferdidisanti",
-    "version": (0, 0, 0),
+    "version": (0, 1, 0),
     "blender": (4, 2, 0),
     "location": "File > Import > ZZZ Mod (.ini)",
     "description": "Turns a finished Zenless Zone Zero mod back into editable meshes",
