@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """python -m unittest discover tests     (Blender tests run if bpy is importable)"""
+import struct
 import sys
 import tempfile
 import unittest
 import zipfile
+import zlib
 from pathlib import Path
 
 import numpy as np
@@ -371,9 +373,142 @@ filename = c=0-3 f=BC7_UNORM t=5 d=6.dds
         r = analyze(self.ini(body.replace("TEX", "") + res))
         self.assertEqual(r.meshes[0].textures["Diffuse"].name[:5], "c=0 f")
 
-    def test_eff_loader_is_explained(self):
-        r = analyze(self.ini("[Mod]\nformat=3\n[Mesh_A]\npath=meshes/A.effres\n"))
-        self.assertIn("EFF loader", " ".join(r.warnings))
+
+# ------------------------------------------------------------------ EFF
+
+def u64text(text):
+    return struct.pack("<Q", len(text)) + text.encode()
+
+
+def text7(text):
+    return bytes([len(text)]) + text.encode()
+
+
+def effres(kind, data, game=b""):
+    meta = u64text("META")
+    if kind == 1:
+        meta += struct.pack("<QQ", len(game), len(data)) + u64text("0" * 64)
+    return struct.pack("<16sIIQQ32s", b"EFF_AUTHOR_FILE3", 3, kind, len(meta), len(game + data), b"") + meta + game + data
+
+
+def eff_mesh(compress, bones=("Root", "Root/Hip")):
+    pos, nrm, tan, uv, faces = grid()
+    n = len(pos)
+
+    def arr(a):
+        return struct.pack("<i", a.size) + a.tobytes()
+
+    bind = np.eye(4, dtype="f4")
+    bind[2, 3] = -1  # the hip is 1 m up
+    skin = np.zeros((n, 8), "f4")
+    skin[:, :2] = .75, .25
+    skin.view("u4")[:, 4:6] = 1, 0
+    empty = struct.pack("<i", 0)
+    body = b"EFFMESH\0" + struct.pack("<i", 6) + text7("axes") + text7("source") + text7("name")
+    body += struct.pack("<i", n) + arr(pos) + arr(nrm) + arr(tan) + empty + arr(uv) + empty * 7
+    body += arr(faces.astype("<u4")) + struct.pack("<i6I", 1, 0, 0, faces.size, 0, 0, n)
+    body += struct.pack("<i", n) + skin.tobytes() + struct.pack("<i", 2) + np.eye(4, dtype="f4").tobytes() + bind.tobytes()
+    body += empty + struct.pack("<i", 2) + b"".join(map(text7, bones)) + empty * 2 + struct.pack("<i", 2) + empty * 2
+    body += struct.pack("<iI9f", 1, 5, 0, 0, .5, *[0] * 6)
+    body += struct.pack("<i", 1) + text7("Smile") + struct.pack("<II3B", 0, 1, 0, 0, 0)
+    body += struct.pack("<i", 1) + text7("Smile") + struct.pack("<III", 1, 0, 1) + struct.pack("<if", 1, 100) + empty
+    if compress:
+        body = b"EFFMESH\0" + struct.pack("<ii", 7, len(body)) + zlib.compress(body)
+    return effres(1, body, b"what the game loads")
+
+
+def eff_skeleton():
+    out = b"EFFSKA1\0" + struct.pack("<II", 2, 2) + struct.pack("<H", 4) + b"axes"
+    for name, parent, y in (("Root", -1, 0.0), ("Root/Hip", 0, 1.0)):  # Y is up here
+        out += struct.pack("<H", len(name)) + name.encode()
+        out += struct.pack("<i10fB", parent, 0, y, 0, 0, 0, 0, 1, 1, 1, 1, 1)
+    return effres(8, out)
+
+
+EFF_INI = """[Mod]
+format=3
+id=Test
+[Texture_D]
+dds=textures/d.dds
+[Material_A]
+path=materials/a.effres
+texture._BaseMap=Texture_D
+[Mesh_A]
+path=meshes/a.effres
+skeleton=Rig_X
+[Mesh_B]
+path=meshes/b.effres
+[PartBody_0123456789]
+mesh=Mesh_A
+material=Material_A
+shape.Smile=$smile
+[PartCoat_abcdef0123]
+mesh=Mesh_B
+visible=(($Coat == 1) || ($Coat == 2))
+[PartOld]
+mesh=Mesh_B
+[SkeletonRig_X]
+type=skeleton
+path=skeletons/x.effres
+[KeySwitch1]
+key=F1
+type=cycle
+$Coat=0,1,2
+label=coat
+[Parameter1]
+variable=$Coat
+default=0
+[Parameter2]
+variable=$smile
+default=0.5
+[ReplaceX]
+target.path=assets/x.asset
+target.asset=X
+parts=PartBody_0123456789,PartCoat_abcdef0123
+"""
+
+
+class EffBase(Base):
+    def eff(self, text=EFF_INI):
+        for name, data in (("meshes/a", eff_mesh(True)), ("meshes/b", eff_mesh(False)), ("skeletons/x", eff_skeleton())):
+            p = self.dir / (name + ".effres")
+            p.parent.mkdir(exist_ok=True)
+            p.write_bytes(data)
+        (self.dir / "textures").mkdir(exist_ok=True)
+        (self.dir / "textures" / "d.dds").write_bytes(b"DDS " + bytes(200))
+        return self.ini(text)
+
+
+class Eff(EffBase):
+    def test_model(self):
+        r = analyze(self.eff())
+        self.assertEqual(r.warnings, [])
+        self.assertEqual([(m.part, m.active, m.condition) for m in r.meshes],
+                         [("Body", True, ""), ("Coat", False, "coat == 1 || coat == 2"), ("Old", False, "")])
+        body = r.meshes[0]
+        pos, _, _, uv, faces = grid()
+        np.testing.assert_array_equal(body.positions, pos)
+        np.testing.assert_array_equal(body.faces, faces)
+        np.testing.assert_array_equal(body.texcoord[0][2], uv)
+        self.assertEqual(body.textures["Diffuse"].name, "d.dds")
+        self.assertEqual(body.bone_names, ["Root", "Hip"])
+        self.assertEqual(body.shape_values, {"Smile": 0.5})
+        # the skeleton file and the mesh agree on where the hip is
+        for rig in ("Rig_X", "Skeleton"):
+            np.testing.assert_allclose(r.rigs[rig]["Root/Hip"][2], (0, 0, 1), atol=1e-6)
+        self.assertEqual(len(analyze(self.dir / "mod.ini", all_variants=False).meshes), 1)
+
+    def test_problems_are_explained(self):
+        self.assertIn("old EFF version", analyze(self.eff("[Mod]\nformat=2\n[MeshA]\npath=a.effres\n")).warnings[0])
+        r = analyze(self.eff(EFF_INI.replace("meshes/a.effres", "../../x.effres")))
+        self.assertIn("outside", " ".join(r.warnings))
+        good = eff_mesh(True)
+        ini = self.eff()
+        for bad in (b"", good[:200], good[:-9], b"EFF_AUTHOR_FILE3" + b"\xff" * 300, effres(1, b"EFFMESH\0\6\0\0\0\xff"),
+                    good[:-20] + bytes(20)):
+            (self.dir / "meshes/a.effres").write_bytes(bad)
+            r = analyze(ini)
+            self.assertEqual((len(r.meshes), len(r.warnings)), (2, 1), bad[:20])
 
 
 class Packs(Base):
@@ -439,7 +574,7 @@ run = CommandList\Pack\B\None
 
 
 @unittest.skipUnless(bpy, "needs Blender's bpy module")
-class Blender(Base):
+class Blender(EffBase):
     @classmethod
     def setUpClass(cls):
         import zzz_mod_importer
@@ -472,6 +607,21 @@ endif""") + "[Constants]\nglobal $x = 0\n" + resources("Body", stride))
         self.assertLess(max(v.co.x for v in o.data.vertices), 0)  # mirrored like XXMI Tools
         self.assertGreater(o.data.corner_normals[0].vector.z, .99)
         self.assertGreater(o.data.polygons[0].normal.z, 0)
+
+    def test_eff(self):
+        for armature in (True, False):
+            bpy.ops.wm.read_factory_settings(use_empty=True)
+            ini = self.eff(EFF_INI.replace("dds=", "none="))
+            self.assertEqual(bpy.ops.import_scene.zzz_mod(filepath=str(ini), armature=armature), {"FINISHED"})
+            body = bpy.data.objects["Body"]
+            self.assertEqual([g.name for g in body.vertex_groups], ["Root", "Hip"])
+            self.assertEqual(body.data.shape_keys.key_blocks["Smile"].value, 0.5)
+            self.assertTrue(bpy.data.objects["Coat"].hide_get())
+            self.assertEqual(len(bpy.data.armatures), 2 if armature else 0)
+            if armature:
+                rig = body.modifiers["Armature"].object
+                np.testing.assert_allclose(rig.data.bones["Hip"].head_local, (0, 0, 1), atol=1e-6)
+                self.assertEqual(rig.data.bones["Hip"].parent.name, "Root")
 
     def test_merge(self):
         self.load(merge=True, variants="DEFAULT")

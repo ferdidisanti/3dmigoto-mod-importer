@@ -36,7 +36,10 @@ class MeshData:
     stride: int
     textures: dict               # type -> Path
     from_db: bool
-    shapekeys: dict = field(default_factory=dict)  # number -> (vertices, deltas)
+    shapekeys: dict = field(default_factory=dict)  # number or name -> (vertices, deltas)
+    shape_values: dict = field(default_factory=dict)  # name -> value in the default look
+    bone_names: list | None = None                    # only EFF mods know them
+    rig: str = ""                                     # key in Result.rigs
 
 
 @dataclass
@@ -49,6 +52,7 @@ class Result:
     placeholders: list = field(default_factory=list)  # [(part, component, layout, stride)]
     notes: list = field(default_factory=list)         # human readable log
     warnings: list = field(default_factory=list)
+    rigs: dict = field(default_factory=dict)          # name -> {path: (bone name, parent path, position)}
 
 
 @dataclass
@@ -637,8 +641,6 @@ class Analyzer:
         if any(st[1].startswith("ps-t") or st[1] == "this"
                for s in self.overrides for st in I.walk(s.body)):
             self.warn("This looks like a texture-only mod: it contains no 3D model.")
-        elif not self.overrides and ".effres" in self.ini.path.read_text("utf-8", "replace").lower():
-            self.warn("This Endfield mod is made for the EFF loader, not for 3DMigoto/EFMI. Its .effres files are not supported.")
         elif not self.overrides:
             self.warn("No [TextureOverride...] sections here. Is this the mod's main .ini?")
         else:
@@ -657,4 +659,7 @@ def dds_info(path):
 
 
 def analyze(ini_path, all_variants=True, layout_override="", game="", db=None):
+    from . import eff  # needs the classes above
+    if eff.is_eff(ini_path):
+        return eff.analyze(ini_path, all_variants)
     return Analyzer(ini_path, all_variants, layout_override, game, db).run()
