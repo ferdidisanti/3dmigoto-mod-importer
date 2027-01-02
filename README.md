@@ -16,9 +16,14 @@ bone weights, textures and toggles. Blender 4.2 or newer.
 
 If you have version 0.3.0 or older, remove it first in `Edit > Preferences > Add-ons`.
 
-**With updates:** in Blender, `Edit > Preferences > Get Extensions > Repositories > + > Add Remote Repository...`,
-enter `https://ferdidisanti.github.io/3dmigoto-mod-importer/index.json`, then search for *3DMigoto* and
-click `Install`. Later versions show up there too.
+**With updates:** drag this link into the Blender window:
+**[3DMigoto Mod Importer](https://ferdidisanti.github.io/3dmigoto-mod-importer/3dmigoto_mod_importer-v0.3.1.zip?repository=.%2Findex.json&blender_version_min=4.2.0)**.
+The first time, Blender asks to add the repository. Accept, then drag the link in again to install.
+
+Or by hand: `Edit > Preferences > Get Extensions > Repositories > + > Add Remote Repository...`,
+enter `https://ferdidisanti.github.io/3dmigoto-mod-importer/index.json`, then search for *3DMigoto* and click `Install`.
+
+Later versions show up in `Get Extensions`.
 
 **Without updates:** download the `.zip` from the [latest release](https://github.com/ferdidisanti/3dmigoto-mod-importer/releases/latest)
 and drag the file into the Blender window. Or pick it in `Edit > Preferences > Get Extensions`, menu in the

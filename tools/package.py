@@ -6,6 +6,7 @@ which GitHub Pages serves. The zip in docs/ is also the one to attach to the Git
 """
 import hashlib
 import json
+import re
 import tomllib
 import zipfile
 from pathlib import Path
@@ -18,6 +19,11 @@ manifest = tomllib.loads((SOURCE / "blender_manifest.toml").read_text("utf-8"))
 name = manifest["name"].replace(" ", "_").lower()
 out = DOCS / f"{name}-v{manifest['version']}.zip"
 DOCS.mkdir(exist_ok=True)
+# the link in the README that can be dragged into Blender
+readme = ROOT / "README.md"
+text, found = re.subn(rf"{name}-v[\d.]+\.zip(?=\?repository=)", out.name, readme.read_text("utf-8"))
+assert found == 1, "install link not found in README.md"
+readme.write_text(text, "utf-8", newline="\n")
 for old in DOCS.glob("*.zip"):
     old.unlink()
 with zipfile.ZipFile(out, "w") as z:
