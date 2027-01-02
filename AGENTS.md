@@ -4,6 +4,7 @@
 
 - It is a Blender add-on that opens finished 3DMigoto mods of Zenless Zone Zero. It is written in Python.
 - The code is in `zzz_mod_importer/`.
+- `tools/build_db.py` rebuilds the hash table after a game update. Its first lines explain how.
 
 ## Workflow
 
