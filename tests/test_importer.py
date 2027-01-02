@@ -3,12 +3,14 @@
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 from zzz_mod_importer import buffers as B, ini as I  # noqa: E402
+from zzz_mod_importer import archive as Z  # noqa: E402
 from zzz_mod_importer.analyze import analyze  # noqa: E402
 
 try:
@@ -236,6 +238,138 @@ class Blend(unittest.TestCase):
         w, i, _ = B.decode_blend(packed)
         self.assertAlmostEqual(float(w[0].sum()), 1, 5)
         self.assertEqual(i[0].tolist(), [7, 2, 0, 0])
+
+
+class OtherGames(Base):
+    def character(self, layout, game):
+        stride, n = write(self.dir, "Body", layout=layout)
+        text = f"""[TextureOverrideBodyPosition]
+hash = 00000001
+vb0 = ResourceBodyPosition
+[TextureOverrideBodyBlend]
+hash = 00000002
+vb1 = ResourceBodyBlend
+[TextureOverrideBodyTexcoord]
+hash = 00000003
+vb1 = ResourceBodyTexcoord
+[TextureOverrideBodyHead]
+hash = 00000004
+match_first_index = 0
+ib = ResourceBodyIB
+drawindexed = {n}, 0, 0
+"""
+        return analyze(self.ini(text + resources("Body", stride)), game=game)
+
+    def test_genshin_and_star_rail(self):
+        for game, layout in (("gi", "C4 T8"), ("gi", "C4 T8 T8"), ("sr", "C4 T4"), ("sr", "C4 T4 T4"),
+                             ("sr", "C4 T8 T8")):
+            r = self.character(layout, game)
+            self.assertEqual((r.game.key, [" ".join(t for _, t, _ in m.texcoord) for m in r.meshes]), (game, [layout]))
+            self.assertEqual(r.meshes[0].group_count, 4)
+
+    def test_genshin_weapon_is_one_buffer(self):
+        pos, nrm, tan, uv, faces = grid()
+        half = np.hstack([pos, np.ones((len(pos), 1), "f4")]).astype("<f2")
+        n4 = np.round(np.hstack([nrm, np.zeros((len(pos), 1))]) * 127).astype("i1")
+        col = np.full((len(pos), 4), 200, "u1")
+        cols = [half, n4, col, uv.astype("<f2"), uv.astype("<f2"), np.round(tan * 127).astype("i1")]
+        np.hstack([np.ascontiguousarray(c).view("u1").reshape(len(pos), -1) for c in cols]).tofile(self.dir / "S.buf")
+        faces.astype("<u4").tofile(self.dir / "S.ib")
+        r = analyze(self.ini(f"""[TextureOverrideSword]
+hash = 00000001
+vb0 = ResourceSword
+[TextureOverrideSwordHead]
+hash = 00000002
+match_first_index = 0
+ib = ResourceSwordIB
+drawindexed = {faces.size}, 0, 0
+[ResourceSword]
+type = Buffer
+stride = 28
+filename = S.buf
+[ResourceSwordIB]
+type = Buffer
+format = DXGI_FORMAT_R32_UINT
+filename = S.ib
+"""), game="gi")
+        (m,) = r.meshes
+        np.testing.assert_allclose(m.positions, pos, atol=1e-3)
+        np.testing.assert_allclose(next(a for k, _, a in m.texcoord if k == "TEXCOORD"), uv, atol=1e-3)
+        self.assertIsNone(m.weights)
+
+    def test_endfield_blend(self):
+        # 2 weights: only the ini says whether 4 bytes or 2 x 2 bytes of bone numbers follow
+        w = np.tile(np.array([49151, 16384], "<u2"), (50, 1))
+        eight = np.tile(np.array([3, 1, 0, 0], "u1"), (50, 1))
+        got = B.ef_blend(np.hstack([w.view("u1").reshape(50, 4), eight]), "DXGI_FORMAT_R16G16_UNORM")
+        self.assertEqual(got[1][0, :2].tolist(), [3, 1])
+        wide = np.tile(np.array([300, 7, 0, 0], "<u2"), (50, 1)).view("u1").reshape(50, 8)
+        got = B.ef_blend(np.hstack([w.view("u1").reshape(50, 4), wide]), "R16G16_UNORM")
+        self.assertEqual((got[1][0, :2].tolist(), round(float(got[0][0, 0]), 2)), ([300, 7], .75))
+        wide = np.tile(np.array([300, 7], "<u2"), (50, 1)).view("u1").reshape(50, 4)
+        self.assertEqual(B.ef_blend(np.hstack([w.view("u1").reshape(50, 4), wide]))[1][0].tolist(), [300, 7])
+
+
+class Packs(Base):
+    def outfit(self, name, offset):
+        d = self.dir / name
+        d.mkdir()
+        stride, n = write(d, "Body", offset=offset)
+        (d / "Body.ini").write_text(f"namespace = Pack\\{name}\n" + SIMPLE.format(
+            blend=BLEND, ib=IB, draws=f"if $\\Pack\\Master\\swap == {offset}\ndrawindexed = {n}, 0, 0\nendif")
+            + resources("Body", stride), "utf-8")
+
+    def test_master_ini(self):
+        """The master only holds the variable; each outfit has its own ini."""
+        for k, name in enumerate("AB"):
+            self.outfit(name, k)
+        r = analyze(self.ini(r"""namespace = Pack\Master
+[Constants]
+global persist $swap = 1
+[KeySwap]
+key = k
+type = cycle
+$swap = 0,1
+[TextureOverrideAny]
+hash = 12345678
+run = CommandList\Pack\A\None
+run = CommandList\Pack\B\None
+""", "Master.ini"))
+        got = sorted((round(float(m.positions[:, 0].min())), m.active) for m in r.meshes)
+        self.assertEqual(got, [(0, False), (1, True)])
+
+    def zip(self, files, name="Some mod.zip"):
+        p = Path(self.tmp.name) / name
+        with zipfile.ZipFile(p, "w", zipfile.ZIP_DEFLATED) as z:
+            for k, v in files.items():
+                z.writestr(k, v)
+        return p
+
+    def test_zip(self):
+        stride, n = write(self.dir, "Body")
+        files = {f"模组/{p.name}": p.read_bytes() for p in self.dir.iterdir()}
+        files["模组/mod.ini"] = SIMPLE.format(blend=BLEND, ib=IB, draws=f"drawindexed = {n}, 0, 0") + resources("Body", stride)
+        files |= {"DISABLED old/x.ini": "[Constants]", "run.exe": b"MZ", "a.py": b"boom"}
+        p = self.zip(files)
+        (ini,) = Z.find_inis(p)
+        self.assertEqual(len(analyze(ini).meshes), 1)
+        self.assertEqual(Z.find_inis(p), [ini])  # reused, not unpacked twice
+        root = p.with_name("Some mod_unpacked")
+        self.assertFalse([f for f in root.rglob("*") if f.suffix in (".exe", ".py")])
+        self.assertEqual(len([d for d in p.parent.iterdir() if "unpacked" in d.name]), 1)
+
+    def test_bad_archives(self):
+        for bad in ("../evil.ini", "a/../../evil.ini", "C:/evil.ini"):
+            with self.assertRaises(ValueError):
+                Z.find_inis(self.zip({bad: "x"}))
+        self.assertFalse(list(Path(self.tmp.name).rglob("evil.ini")))
+        with self.assertRaisesRegex(ValueError, "no mod .ini"):
+            Z.find_inis(self.zip({"readme.txt": "x"}))
+        with self.assertRaisesRegex(ValueError, "Unpack it first"):
+            Z.find_inis("mod.rar")
+        (Path(self.tmp.name) / "b.zip").write_bytes(b"nope")
+        with self.assertRaisesRegex(ValueError, "damaged"):
+            Z.find_inis(Path(self.tmp.name) / "b.zip")
 
 
 @unittest.skipUnless(bpy, "needs Blender's bpy module")
