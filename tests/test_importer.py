@@ -318,6 +318,30 @@ filename = S.ib
         w, i = B.ef_blend(raw, "DXGI_FORMAT_R16G16B16A16_UINT")
         self.assertEqual((i.max(), i.min(), w.min(), w.shape), (478, 478, 1, (9, 1)))
 
+    def test_rabbitfx_textures(self):
+        write(self.dir, "Body")
+        (self.dir / "a.dds").write_bytes(b"DDS ")
+        (self.dir / "b.dds").write_bytes(b"DDS ")
+        r = analyze(self.ini("""[TextureOverrideComponent3]
+hash = 11111111
+ib = ResourceIB
+vb0 = ResourceP
+Resource\\RabbitFX\\Diffuse = ref ResourceA
+Resource\\RabbitFX\\Normalmap = ref ResourceB
+drawindexed = 30, 0, 0
+[ResourceIB]
+filename = Body.ib
+format = DXGI_FORMAT_R32_UINT
+[ResourceP]
+stride = 40
+filename = BodyPosition.buf
+[ResourceA]
+filename = a.dds
+[ResourceB]
+filename = b.dds
+"""), game="ww")
+        self.assertEqual({k: v.name for k, v in r.meshes[0].textures.items()}, {"Diffuse": "a.dds", "NormalMap": "b.dds"})
+
     def test_endfield_ini(self):
         """Structure of real EFMI Tools mods: explanations, far-away copies and texture names."""
         pos, nrm, tan, uv, faces = grid()
