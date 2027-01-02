@@ -21,7 +21,8 @@ enter `https://ferdidisanti.github.io/3dmigoto-mod-importer/index.json`, then se
 click `Install`. Later versions show up there too.
 
 **Without updates:** download the `.zip` from the [latest release](https://github.com/ferdidisanti/3dmigoto-mod-importer/releases/latest)
-and pick it in `Edit > Preferences > Get Extensions`, menu in the top right corner, `Install from Disk...`.
+and drag the file into the Blender window. Or pick it in `Edit > Preferences > Get Extensions`, menu in the
+top right corner, `Install from Disk...`.
 
 Then use `File > Import > 3DMigoto Mod (.ini, .zip, .7z, .rar)` and pick the downloaded file, or drag it into the 3D view.
 
