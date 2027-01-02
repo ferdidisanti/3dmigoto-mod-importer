@@ -12,9 +12,9 @@ from .build import build
 from .games import GAMES
 
 
-class IMPORT_OT_zzz_mod(bpy.types.Operator, ImportHelper):
+class IMPORT_OT_migoto_mod(bpy.types.Operator, ImportHelper):
     """Import a finished 3DMigoto/XXMI mod (pick the mod's .ini, or the .zip, .7z or .rar you downloaded)"""
-    bl_idname = "import_scene.zzz_mod"
+    bl_idname = "import_scene.migoto_mod"
     bl_label = "Import 3DMigoto Mod"
     bl_options = {"REGISTER", "UNDO"}
 
@@ -112,11 +112,11 @@ def _layer(layer, collection):
     return next((x for x in (_layer(c, collection) for c in layer.children) if x), None)
 
 
-class IMPORT_FH_zzz_mod(bpy.types.FileHandler):
+class IMPORT_FH_migoto_mod(bpy.types.FileHandler):
     """Drag and drop an .ini, .zip, .7z or .rar into the 3D view"""
-    bl_idname = "IMPORT_FH_zzz_mod"
+    bl_idname = "IMPORT_FH_migoto_mod"
     bl_label = "3DMigoto Mod"
-    bl_import_operator = "import_scene.zzz_mod"
+    bl_import_operator = "import_scene.migoto_mod"
     bl_file_extensions = ".ini;.zip;.7z;.rar"
 
     @classmethod
@@ -124,11 +124,11 @@ class IMPORT_FH_zzz_mod(bpy.types.FileHandler):
         return context.area and context.area.type == "VIEW_3D"
 
 
-classes = (IMPORT_OT_zzz_mod, IMPORT_FH_zzz_mod)
+classes = (IMPORT_OT_migoto_mod, IMPORT_FH_migoto_mod)
 
 
 def menu(self, context):
-    self.layout.operator(IMPORT_OT_zzz_mod.bl_idname, text="3DMigoto Mod (.ini, .zip, .7z, .rar)")
+    self.layout.operator(IMPORT_OT_migoto_mod.bl_idname, text="3DMigoto Mod (.ini, .zip, .7z, .rar)")
 
 
 def register():
