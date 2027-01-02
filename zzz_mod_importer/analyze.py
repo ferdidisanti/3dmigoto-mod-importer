@@ -564,8 +564,19 @@ class Analyzer:
         return paths
 
     def _bound_textures(self, draw):
-        """EFMI Tools binds textures right before drawing. The base colour is the largest sRGB one."""
-        best = None
+        """EFMI Tools binds textures right before drawing. The base colour is the largest sRGB one.
+        RabbitFX, a helper for Wuthering Waves, says what each texture is."""
+        best, named = None, {}
+        for slot, res in draw.textures.items():
+            try:
+                p = self.ini.resource_path(res) if _tex_type(slot) else None
+            except ValueError as e:
+                self.warn(str(e))
+                continue
+            if p and p.is_file():
+                named[_tex_type(slot)] = p
+        if named:
+            return named
         for slot, res in draw.textures.items():
             try:
                 p = self.ini.resource_path(res) if slot.startswith("ps-t") else None

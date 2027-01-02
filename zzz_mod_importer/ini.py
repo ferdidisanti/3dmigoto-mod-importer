@@ -381,7 +381,7 @@ class Machine:
                 self.vbs["this"] = self.this
         elif key.startswith("resource"):
             target = self._resource(value, ns)
-            m = re.fullmatch(r"resource\\(?:zzmi|gimi|srmi|himi)\\(\w+)", key)
+            m = re.fullmatch(r"resource\\(?:zzmi|gimi|srmi|himi|rabbitfx)\\(\w+)", key)
             if m:
                 if target:
                     self.textures[_ALIASES.get(m.group(1), m.group(1))] = target
