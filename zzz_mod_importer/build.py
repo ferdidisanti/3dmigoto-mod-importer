@@ -74,8 +74,6 @@ def _mesh(name, m):
     mesh.loops.foreach_set("vertex_index", corners.astype(np.int32))
     mesh.polygons.add(len(faces))
     mesh.polygons.foreach_set("loop_start", np.arange(0, len(corners), 3, dtype=np.int32))
-    if bpy.app.version < (4, 1):
-        mesh.polygons.foreach_set("loop_total", np.full(len(faces), 3, np.int32))
     mesh.polygons.foreach_set("use_smooth", np.ones(len(faces), bool))
     mesh.update(calc_edges=True)
 
@@ -96,8 +94,6 @@ def _mesh(name, m):
     if m.weights is not None:
         _weights(obj, m.weights, m.indices, m.group_count, source)
     mesh.validate(clean_customdata=False)
-    if bpy.app.version < (4, 1):
-        mesh.use_auto_smooth = True
     mesh.normals_split_custom_set_from_vertices(np.nan_to_num(nrm).tolist())
     _props(obj, m.layout, m.stride, len(pos), len(corners))
     return obj
