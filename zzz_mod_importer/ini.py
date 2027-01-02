@@ -41,7 +41,10 @@ def parse_body(lines):
         if not line:
             continue
         if line.startswith(";"):
-            comment = line.lstrip("; ").strip()
+            text = line.lstrip("; ").strip()
+            # EFMI Tools explains itself between the name and the draw command
+            if text.lower().startswith("draw object") or not comment.lower().startswith("draw object"):
+                comment = text
             continue
         low = line.lower()
         if re.match(r"if\b", low):
@@ -327,11 +330,13 @@ class Machine:
 
     def _if(self, chain, ns, active, cond, depth):
         taken = False
+        # simplified copies for characters that are far away are not outfits
+        lod = any(expr and re.search(r"(?i)\$lod_level\b", expr) for expr, _ in chain)
         for expr, body in chain:
             value = 1.0 if expr is None else evaluate(expr, scoped(self.vars, ns))
             # conditions on live game state: assume true
             hit = not taken and (value is UNKNOWN or bool(value))
-            if hit or (self.all_draws and not binds_buffers(body, self.ini, ns)):
+            if hit or (self.all_draws and not lod and not binds_buffers(body, self.ini, ns)):
                 self._body(body, ns, active and hit, expr or "else", depth + 1)
             taken = taken or hit
 
