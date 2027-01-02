@@ -328,7 +328,9 @@ class Analyzer:
         used, inv = np.unique(faces, return_inverse=True)
         faces = inv.reshape(-1, 3)
         label = re.sub(r"\s*\(\d+\)\s*$", "", draw.label).strip()
-        label = re.sub(r'(?i)^draw (object )?"?|"?:?$', "", label) if self.game.family != "xxmi" else label
+        if self.game.family != "xxmi":  # other comments here are explanations, not names
+            named = re.match(r'(?i)draw (?:object )?"?(.+?)"?:?$', label)
+            label = named.group(1) if named and not re.match(r"(?i)draw single", label) else ""
         try:
             decoded = {"layout": [], "stride": 0, **decode(used, faces)}
         except ValueError as e:
@@ -529,7 +531,7 @@ class Analyzer:
 
     def _textures(self, draw, part):
         if self.game.family != "xxmi":
-            return self._shared_textures(part)
+            return self._bound_textures(draw) or self._shared_textures(part)
         out = {}
         slots = _SLOTS if self.game.key == "zzz" else {}
         for slot, res in draw.textures.items():
@@ -557,9 +559,24 @@ class Analyzer:
                 paths[kind] = p
         return paths
 
+    def _bound_textures(self, draw):
+        """EFMI Tools binds textures right before drawing. The base colour is the largest sRGB one."""
+        best = None
+        for slot, res in draw.textures.items():
+            try:
+                p = self.ini.resource_path(res) if slot.startswith("ps-t") else None
+            except ValueError as e:
+                self.warn(str(e))
+                continue
+            if p and p.is_file():
+                w, h, srgb = dds_info(p)
+                if srgb and (best is None or w * h > best[0]):
+                    best = w * h, p
+        return {"Diffuse": best[1]} if best else {}
+
     def _shared_textures(self, part):
         """WWMI/EFMI Tools name textures after the components that use them
-        ("Components-0-3 t=fde0f298.dds"), not after what they show. The base
+        ("Components-0-3 t=fde0f298.dds", "c=3-14 f=BC7_UNORM_SRGB t=50998311.dds"), not after what they show. The base
         colour is stored as sRGB, in the largest image used by the fewest parts."""
         if not hasattr(self, "_st"):
             self._st = []
@@ -571,7 +588,7 @@ class Analyzer:
                 except ValueError as e:
                     self.warn(str(e))
                     continue
-                m = re.match(r"(?i)components?-([\d-]+)", p.name)
+                m = re.match(r"(?i)(?:components?-|c=)([\d-]+)", p.name)
                 if m and p.is_file():
                     w, h, srgb = dds_info(p)
                     if srgb:
