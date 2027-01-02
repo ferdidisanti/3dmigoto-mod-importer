@@ -502,7 +502,7 @@ class Analyzer:
                 if chosen:
                     out["texcoord"] = B.decode_fields(vb1[used], chosen)
             if vb2 is not None:
-                bones = B.ef_blend(vb2)
+                bones = B.ef_blend(vb2, slots[2][0].get("format"))
                 if bones:
                     out.update(self._bones(*bones, used))
                 else:

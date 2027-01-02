@@ -251,18 +251,23 @@ def ef_packed_normal(raw):
     return (out / np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-8)).astype(np.float32)
 
 
-def ef_blend(raw):
+def ef_blend(raw, fmt=""):
     """Formats differ per component: try each split of the stride into weights and
-    bone numbers, and take one whose weights add up to 1."""
+    bone numbers, and take one whose weights add up to 1. EFMI Tools writes the format
+    of the first field in the ini, which settles how many weights there are."""
     stride, best = raw.shape[1], None
+    hint = {"R16G16B16A16_UNORM": ("<u2", 4), "R16G16_UNORM": ("<u2", 2), "R16_UNORM": ("<u2", 1),
+            "R8G8B8A8_UNORM": ("u1", 4), "R8G8_UNORM": ("u1", 2), "R32G32B32A32_FLOAT": ("<f4", 4),
+            "R32G32B32_FLOAT": ("<f4", 3), "R32G32_FLOAT": ("<f4", 2), "R32_FLOAT": ("<f4", 1),
+            }.get((fmt or "").strip().upper().replace("DXGI_FORMAT_", ""))
     for wt, scale in (("<u2", 65535.0), ("u1", 255.0), ("<f4", 1.0)):
         for it in ("<u2", "u1", "<u4"):
             for n in (4, 3, 2, 1):
                 ws, size = np.dtype(wt).itemsize * n, np.dtype(it).itemsize
                 rest = stride - ws
-                if rest < n * size or rest > 4 * size:
+                if rest < n * size or rest > 4 * size or (hint and hint != (wt, n)):
                     continue
-                for weights_first in (True, False):
+                for weights_first in (True,) if hint else (True, False):
                     w0, i0 = (0, ws) if weights_first else (stride - ws, 0)
                     w = np.ascontiguousarray(raw[:, w0:w0 + ws]).view(wt).reshape(-1, n) / scale
                     i = np.ascontiguousarray(raw[:, i0:i0 + n * size]).view(it).reshape(-1, n)
@@ -271,8 +276,12 @@ def ef_blend(raw):
                     live = i[w > 0]
                     if good < 0.95 or (live.size and live.max() >= 1024):
                         continue
-                    # all else equal the split that uses every byte is the real one
-                    score = (round(float(good), 2), n * size + ws, n)
+                    # Unused bone numbers are 0. Two byte pairs can also be read as two
+                    # 16 bit numbers, but then the last bone would always be number 0.
+                    spare = np.ascontiguousarray(raw[:, i0 + n * size:i0 + rest])
+                    last = i[w[:, -1] > 0, -1]
+                    plausible = not spare.any() and not (n > 1 and len(last) and not last.any())
+                    score = (round(float(good), 2), plausible, n * size + ws, n)
                     if best is None or score > best[0]:
                         best = score, w.astype(np.float32), i.astype(np.uint32)
     if best:
