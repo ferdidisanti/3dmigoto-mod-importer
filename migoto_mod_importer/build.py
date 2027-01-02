@@ -148,7 +148,7 @@ def _material(part, textures, cache):
         try:
             img = bpy.data.images.load(str(path), check_existing=True)
         except RuntimeError as e:
-            print("[Mod Importer] cannot load", path, e)
+            print("[3DMigoto Mod Importer] cannot load", path, e)
             continue
         img.alpha_mode = "CHANNEL_PACKED"  # alpha is a mask, not opacity
         if kind != "Diffuse":

@@ -72,7 +72,7 @@ class IMPORT_OT_migoto_mod(bpy.types.Operator, ImportHelper):
                 problems.append(f"{path.name}: {e}")
                 continue
             for note in result.notes:
-                print("[Mod Importer]", path.name, note)
+                print("[3DMigoto Mod Importer]", path.name, note)
             if not result.meshes:
                 problems += [f"{path.name}: {w}" for w in result.warnings[-1:]]
                 continue
@@ -99,7 +99,7 @@ class IMPORT_OT_migoto_mod(bpy.types.Operator, ImportHelper):
                         "No 3D model in this mod. " + " | ".join(problems[:3]))
             return {"CANCELLED"}
         for p in problems:
-            print("[Mod Importer]", p)
+            print("[3DMigoto Mod Importer]", p)
         self.report({"INFO"}, ", ".join(dict.fromkeys(names)) + f": {count} objects"
                     + (f" ({hidden} hidden toggles)" if hidden else "")
                     + f" in {time.time() - start:.1f}s")

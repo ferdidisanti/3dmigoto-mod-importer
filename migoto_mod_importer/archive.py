@@ -347,7 +347,7 @@ def _system(path, writer, again):
         except (_Failed, OSError) as e:
             if isinstance(e, PermissionError) and not writer.folder.exists():
                 raise
-            print("[Mod Importer]", program, "could not unpack", path.name, "-", e)
+            print("[3DMigoto Mod Importer]", program, "could not unpack", path.name, "-", e)
             if re.search("(?i)password|passphrase|encrypt", str(e)):
                 raise ValueError(PASSWORD) from None
     able = [k for k, p in tools if k != "tar" or "bsdtar" in _output([p, "--version"])[0]]
@@ -407,7 +407,7 @@ def unpack(path):
                 read(path, writer, same)
             except Unsupported as e:
                 if read:
-                    print("[Mod Importer]", path.name, "needs the system's unpacker:", e)
+                    print("[3DMigoto Mod Importer]", path.name, "needs the system's unpacker:", e)
                 _system(path, writer, fresh)
                 same(list(_contents(partial).items()))
             if found:

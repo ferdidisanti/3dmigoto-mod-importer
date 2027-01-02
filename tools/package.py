@@ -15,9 +15,10 @@ DOCS = ROOT / "docs"
 SOURCE = ROOT / "migoto_mod_importer"
 
 manifest = tomllib.loads((SOURCE / "blender_manifest.toml").read_text("utf-8"))
-out = DOCS / f"{manifest['id']}-{manifest['version']}.zip"
+name = manifest["name"].replace(" ", "-")
+out = DOCS / f"{name}-{manifest['version']}.zip"
 DOCS.mkdir(exist_ok=True)
-for old in DOCS.glob(f"{manifest['id']}-*.zip"):
+for old in DOCS.glob("*.zip"):
     old.unlink()
 with zipfile.ZipFile(out, "w") as z:
     for p in [*sorted(p for p in SOURCE.iterdir() if p.is_file()), ROOT / "README.md", ROOT / "LICENSE"]:

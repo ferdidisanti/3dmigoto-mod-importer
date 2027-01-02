@@ -1,5 +1,6 @@
 schema_version = "1.0.0"
 
+# Blender does not allow an id that starts with a digit
 id = "migoto_mod_importer"
 version = "0.3.0"
 name = "3DMigoto Mod Importer"
