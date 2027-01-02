@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.1
+
+- The add-on is now a Blender extension and can be updated from inside Blender. Remove version 0.3.0 or older before installing it.
+- Everything is now called 3DMigoto Mod Importer, because the add-on is not only for Zenless Zone Zero.
+
 ## 0.3.0
 
 - Open Endfield mods made for the EFF loader (`.effres`), with bone names, armature and shape keys.
