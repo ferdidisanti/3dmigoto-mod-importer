@@ -382,7 +382,7 @@ class Analyzer:
                     head += " C4"  # HI3 part 2 keeps the colour here
                 known = info.get("layout")
             else:  # everything may be in one buffer (weapons)
-                head = self._layout(comp_name, pos_raw, used, faces, info.get("static"), self.game.vertex)
+                head = self._layout(comp_name, roles["position"][0], pos_raw, used, faces, info.get("static"), self.game.vertex)
                 known = None
             tokens = (head or "P12 N12 G16").split()
             size = sum(B.SIZE[t] for t in tokens)
@@ -392,7 +392,7 @@ class Analyzer:
             tex_raw = roles["texcoord"][1] if "texcoord" in roles else (
                 pos_raw[:, size:] if pos_raw.shape[1] > size else None)
             if tex_raw is not None:
-                chosen = self._layout(comp_name, tex_raw, used, faces, known, self.game.texcoord)
+                chosen = self._layout(comp_name, roles.get("texcoord", roles["position"])[0], tex_raw, used, faces, known, self.game.texcoord)
                 if chosen:
                     fields += B.decode_fields(tex_raw[used], chosen)
                     tokens += chosen.split()
@@ -496,7 +496,7 @@ class Analyzer:
             if out["normals"] is None:
                 self.warn(f"{comp_name}: unknown normal format, Blender will calculate the shading")
             if vb1 is not None:
-                chosen = self._layout(comp_name, vb1, used, faces, None, B.EF_VB1)
+                chosen = self._layout(comp_name, slots[1][0], vb1, used, faces, None, B.EF_VB1)
                 if chosen:
                     out["texcoord"] = B.decode_fields(vb1[used], chosen)
             if vb2 is not None:
@@ -509,8 +509,8 @@ class Analyzer:
 
         return n, key, decode
 
-    def _layout(self, name, raw, used, faces, known, table):
-        key = (name, raw.shape[1], id(table))
+    def _layout(self, name, res, raw, used, faces, known, table):
+        key = (res.ns, res.name.lower(), raw.shape[1], id(table))
         if key not in self.layouts:
             if self.override and B.layout_size(self.override) == raw.shape[1]:
                 got = self.override, "manual override"
