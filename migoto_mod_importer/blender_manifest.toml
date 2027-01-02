@@ -1,0 +1,16 @@
+schema_version = "1.0.0"
+
+id = "migoto_mod_importer"
+version = "0.3.0"
+name = "3DMigoto Mod Importer"
+tagline = "Turns finished game mods back into editable meshes"
+maintainer = "ferdidisanti"
+type = "add-on"
+website = "https://github.com/ferdidisanti/3dmigoto-mod-importer"
+tags = ["Import-Export"]
+blender_version_min = "4.2.0"
+license = ["SPDX:GPL-3.0-or-later"]
+copyright = ["2026 ferdidisanti"]
+
+[permissions]
+files = "Read mods and unpack archives next to them"

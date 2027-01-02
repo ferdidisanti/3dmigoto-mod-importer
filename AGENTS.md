@@ -2,11 +2,11 @@
 
 ## Project
 
-- It is a Blender add-on (4.2 or newer) that opens finished 3DMigoto mods of six games. It is written in Python.
-- The code is in `migoto_mod_importer/`.
+- It is a Blender add-on (4.2 or newer) that opens finished 3DMigoto mods of six games. It is a Blender extension, written in Python.
+- The code is in `migoto_mod_importer/`. That is also the internal id, because Blender does not allow an id that starts with a digit. Do not change it, or installed copies get no updates.
 - Run the tests with `python -m unittest discover tests` (needs `numpy`). The tests that need Blender run only if `bpy` is installed.
 - `tools/build_db.py` rebuilds the hash table after a game update. Its first lines explain how.
-- The version is in `migoto_mod_importer/__init__.py`. To make a release, change it and add a `## 1.2.3` part with its notes to `CHANGELOG.md`. After the merge, `.github/workflows/release.yml` runs `scripts/release.sh`, which builds the zip with `tools/package.py` and publishes it. To check it without publishing, run `bash scripts/release.sh --dry-run`.
+- The version is in `migoto_mod_importer/blender_manifest.toml`. To make a release, change it, add a `## 1.2.3` part to `CHANGELOG.md` and run `python tools/package.py` (Python 3.11 or newer), all in one PR. After the merge, `.github/workflows/release.yml` runs `scripts/release.sh`, which checks the zip in `docs/` and publishes it. To check it without publishing, run `bash scripts/release.sh --dry-run`.
 
 ## Workflow
 

@@ -14,9 +14,16 @@ bone weights, textures and toggles. Blender 4.2 or newer.
 
 ## Install
 
-1. Download `migoto_mod_importer.zip` from the [latest release](https://github.com/ferdidisanti/3dmigoto-mod-importer/releases/latest).
-2. Blender: `Edit > Preferences > Add-ons`, menu in the top right corner, `Install from Disk...`, pick that file.
-3. `File > Import > 3DMigoto Mod (.ini, .zip, .7z, .rar)` and pick the downloaded file, or drag it into the 3D view.
+If you have version 0.3.0 or older, remove it first in `Edit > Preferences > Add-ons`.
+
+**With updates:** in Blender, `Edit > Preferences > Get Extensions > Repositories > + > Add Remote Repository...`,
+enter `https://ferdidisanti.github.io/3dmigoto-mod-importer/index.json`, then search for *3DMigoto* and
+click `Install`. Later versions show up there too.
+
+**Without updates:** download the `.zip` from the [latest release](https://github.com/ferdidisanti/3dmigoto-mod-importer/releases/latest)
+and pick it in `Edit > Preferences > Get Extensions`, menu in the top right corner, `Install from Disk...`.
+
+Then use `File > Import > 3DMigoto Mod (.ini, .zip, .7z, .rar)` and pick the downloaded file, or drag it into the 3D view.
 
 An archive is unpacked into a folder next to it, because Blender keeps using the textures there.
 Programs and scripts in it are left out. If a pack has a master `.ini`
@@ -90,7 +97,7 @@ Blender cannot open these because they are bare numbers without a description. T
 
 ## Development
 
-`python tools/package.py` builds the installable zip in `dist/`.
+`python tools/package.py` builds the extension and its online repository in `docs/`. The version is in `blender_manifest.toml`.
 `python -m unittest discover tests` (needs numpy; Blender tests need `pip install bpy`).
 After a game update, rebuild the hash table from checkouts of the asset repositories:
 see the top of `tools/build_db.py`.
