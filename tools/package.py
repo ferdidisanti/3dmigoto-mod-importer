@@ -15,8 +15,8 @@ DOCS = ROOT / "docs"
 SOURCE = ROOT / "migoto_mod_importer"
 
 manifest = tomllib.loads((SOURCE / "blender_manifest.toml").read_text("utf-8"))
-name = manifest["name"].replace(" ", "-")
-out = DOCS / f"{name}-{manifest['version']}.zip"
+name = manifest["name"].replace(" ", "_").lower()
+out = DOCS / f"{name}-v.{manifest['version']}.zip"
 DOCS.mkdir(exist_ok=True)
 for old in DOCS.glob("*.zip"):
     old.unlink()
