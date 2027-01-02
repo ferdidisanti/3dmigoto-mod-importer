@@ -498,7 +498,7 @@ class Analyzer:
                 fields = B.decode_fields(vb0[used], head)
                 out["normals"] = next((a[:, :3] for name, _, a in fields if name == "NORMAL"), None)
             out["positions"] = fields[0][2]
-            if out["normals"] is None:
+            if out["normals"] is None and vb0[used, 12:].any():
                 self.warn(f"{comp_name}: unknown normal format, Blender will calculate the shading")
             if vb1 is not None:
                 chosen = self._layout(comp_name, slots[1][0], vb1, used, faces, None, B.EF_VB1)

@@ -256,6 +256,11 @@ def ef_blend(raw, fmt=""):
     bone numbers, and take one whose weights add up to 1. EFMI Tools writes the format
     of the first field in the ini, which settles how many weights there are."""
     stride, best = raw.shape[1], None
+    only = {"R16G16B16A16_UINT": (8, "<u2"), "R8G8B8A8_UINT": (4, "u1"), "R16_UINT": (2, "<u2"), "R8_UINT": (1, "u1"),
+            }.get((fmt or "").strip().upper().replace("DXGI_FORMAT_", ""))
+    if only and only[0] == stride:  # bone numbers without weights: one bone per vertex
+        i = np.ascontiguousarray(raw).view(only[1]).reshape(len(raw), -1)[:, :1]
+        return np.ones(i.shape, np.float32), i.astype(np.uint32)
     hint = {"R16G16B16A16_UNORM": ("<u2", 4), "R16G16_UNORM": ("<u2", 2), "R16_UNORM": ("<u2", 1),
             "R8G8B8A8_UNORM": ("u1", 4), "R8G8_UNORM": ("u1", 2), "R32G32B32A32_FLOAT": ("<f4", 4),
             "R32G32B32_FLOAT": ("<f4", 3), "R32G32_FLOAT": ("<f4", 2), "R32_FLOAT": ("<f4", 1),

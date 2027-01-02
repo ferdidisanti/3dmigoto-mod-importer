@@ -310,6 +310,11 @@ filename = S.ib
         self.assertEqual(B.ef_blend(np.hstack([w.view("u1").reshape(50, 4), wide]))[1][0].tolist(), [300, 7])
 
 
+    def test_endfield_one_bone(self):
+        raw = np.tile(np.array([478, 0, 0, 0], "<u2"), (9, 1)).view("u1").reshape(9, 8)
+        w, i = B.ef_blend(raw, "DXGI_FORMAT_R16G16B16A16_UINT")
+        self.assertEqual((i.max(), i.min(), w.min(), w.shape), (478, 478, 1, (9, 1)))
+
     def test_endfield_ini(self):
         """Structure of real EFMI Tools mods: explanations, far-away copies and texture names."""
         pos, nrm, tan, uv, faces = grid()
