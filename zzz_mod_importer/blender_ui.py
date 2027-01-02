@@ -54,20 +54,19 @@ class IMPORT_OT_zzz_mod(bpy.types.Operator, ImportHelper):
         return {"FINISHED"}
 
 
-classes = [IMPORT_OT_zzz_mod]
+class IMPORT_FH_zzz_mod(bpy.types.FileHandler):
+    """Drag and drop an .ini into the 3D view"""
+    bl_idname = "IMPORT_FH_zzz_mod"
+    bl_label = "ZZZ Mod"
+    bl_import_operator = "import_scene.zzz_mod"
+    bl_file_extensions = ".ini"
 
-if hasattr(bpy.types, "FileHandler"):  # Blender 4.1+: drag & drop
-    class IMPORT_FH_zzz_mod(bpy.types.FileHandler):
-        bl_idname = "IMPORT_FH_zzz_mod"
-        bl_label = "ZZZ Mod"
-        bl_import_operator = "import_scene.zzz_mod"
-        bl_file_extensions = ".ini"
+    @classmethod
+    def poll_drop(cls, context):
+        return context.area and context.area.type == "VIEW_3D"
 
-        @classmethod
-        def poll_drop(cls, context):
-            return context.area and context.area.type == "VIEW_3D"
 
-    classes.append(IMPORT_FH_zzz_mod)
+classes = (IMPORT_OT_zzz_mod, IMPORT_FH_zzz_mod)
 
 
 def menu(self, context):
