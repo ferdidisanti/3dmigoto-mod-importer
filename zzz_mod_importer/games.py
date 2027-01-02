@@ -22,9 +22,10 @@ class Game:
 # Weapons and props without bones keep every field in one buffer
 _STATIC = {
     24: ["P8 N4 C4 T4 T4", "P8 N4 C4 T4 T4U", "P8 N4 T4 T4U G4", "P8 N4 C4 T4 G4", "P8 N4 T4 T4 G4U"],
-    28: ["P8 N4 C4 T4 T4 G4", "P8 N4 C4 T4 T4 G4U", "P8 N4 C4 T4 T4U G4", "P8 N4U C4 T4 T4 G4U"],
+    28: ["P8 N4 C4 T4 T4 G4", "P8 N4 C4 T4 T4 G4U", "P8 N4 C4 T4 T4U G4", "P8 N4U C4 T4 T4 G4U",
+         "P12 N12 G4U"],
     36: ["P12 N12 C4 T8"],
-    40: ["P12 N12 G4U C4 T8", "P12 N12 G16"],
+    40: ["P12 N12 G4U C4 T8", "P12 N12 G16", "P12 N12 C4 T4 T4U G4U"],
     44: ["P12 N12 G16 C4"],
     48: ["P12 N12 G4U C4 T8 T8", "P12 N12 G16 T8"],
     52: ["P12 N12 G16 C4 T8"],

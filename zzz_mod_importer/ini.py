@@ -364,8 +364,10 @@ class Machine:
         elif key == "ib":
             self.ib = self._resource(value, ns)
         elif re.fullmatch(r"vb\d+", key):
-            res = self._resource(value, ns)
-            if res:
+            res = self._resource(re.sub(r"(?i)\s+unless_null$", "", value), ns)
+            # a buffer computed on the graphics card has no file: keep the original
+            old = self.vbs.get(key)
+            if res and (res.get("filename") or not (old and old.get("filename"))):
                 self.vbs[key] = res
         elif key == "this":
             self.this = self._resource(value, ns)
