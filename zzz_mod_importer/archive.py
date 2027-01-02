@@ -5,7 +5,7 @@ import zipfile
 from pathlib import Path
 
 # Only what a mod is made of; never programs or scripts
-KEEP = {".ini", ".buf", ".ib", ".vb", ".fmt", ".txt", ".md", ".json",
+KEEP = {".ini", ".buf", ".ib", ".vb", ".fmt", ".txt", ".md", ".json", ".effres",
         ".dds", ".png", ".jpg", ".jpeg", ".tga", ".bmp"}
 MAX_BYTES = 16 * 1024 ** 3
 MAX_FILES = 100_000

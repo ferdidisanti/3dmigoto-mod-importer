@@ -7,6 +7,7 @@ result can be exported again:
     and the custom properties it reads; all but ZZZ are turned upright by the object
   WWMI Tools (Wuthering Waves): 1/100 size, turned 180 degrees around Z, not mirrored
   EFMI Tools (Endfield): as stored in the game
+EFF mods (Endfield) are shown like in the game: X mirrored, V flipped
 """
 import math
 import re
@@ -48,8 +49,8 @@ def _props(obj, layout, stride, verts, indices):
         obj["3DMigoto:" + uv.name] = {"flip_v": True}
 
 
-def _weights(obj, weights, indices, count, source):
-    vgs = [obj.vertex_groups.new(name=str(i)) for i in range(count)]
+def _weights(obj, weights, indices, count, source, names=None):
+    vgs = [obj.vertex_groups.new(name=n) for n in names or map(str, range(count))]
     w, idx = weights[source], indices[source]
     vert = np.repeat(np.arange(len(w)), w.shape[1])
     w, idx = w.ravel(), idx.ravel()
@@ -109,7 +110,7 @@ def _mesh(name, m, game, mirror=False):
 
     obj = bpy.data.objects.new(name, mesh)
     if m.weights is not None:
-        _weights(obj, m.weights, m.indices, m.group_count, source)
+        _weights(obj, m.weights, m.indices, m.group_count, source, m.bone_names)
     mesh.validate(clean_customdata=False)
     if m.normals is not None:
         mesh.normals_split_custom_set_from_vertices(np.nan_to_num(m.normals[source] * axes).tolist())
@@ -129,9 +130,9 @@ def _shapekeys(obj, m, pos, source, axes):
     for number, (verts, move) in m.shapekeys.items():
         delta[:] = 0
         delta[verts] = np.nan_to_num(move)
-        key = obj.shape_key_add(name=f"Deform {number}")
+        key = obj.shape_key_add(name=number if isinstance(number, str) else f"Deform {number}")
         key.data.foreach_set("co", (pos + delta[source] * axes).astype(np.float32).ravel())
-        key.value = 0.0
+        key.value = m.shape_values.get(number, 0.0)
     obj.active_shape_key_index = 0
 
 
@@ -164,11 +165,44 @@ def _material(part, textures, cache):
     return mat
 
 
+def _armature(context, name, rig, collection, axes):
+    """The skeleton of an EFF mod. Bones start at the real joints and point at the
+    next one, which is easier to pose than the game's own bone axes."""
+    data = bpy.data.armatures.new(name)
+    data.display_type = "STICK"
+    obj = bpy.data.objects.new(name, data)
+    collection.objects.link(obj)
+    head = {path: np.asarray(pos) * axes for path, (_, _, pos) in rig.items()}
+    children, below = {}, dict.fromkeys(rig, 0)
+    for path, (_, parent, _) in reversed(rig.items()):  # children come before parents
+        if parent:
+            children.setdefault(parent, []).append(path)
+            below[parent] += below[path] + 1
+    way = {}
+    with context.temp_override(object=obj, active_object=obj, selected_objects=[obj],
+                               selected_editable_objects=[obj]):
+        context.view_layer.objects.active = obj
+        bpy.ops.object.mode_set(mode="EDIT")
+        for path, (bone, parent, _) in rig.items():
+            b = data.edit_bones.new(bone)
+            far = [c for c in children.get(path, ()) if np.linalg.norm(head[c] - head[path]) > 0.01]
+            if far:
+                way[path] = head[max(far, key=lambda c: below[c])] - head[path]
+            else:
+                on = way.get(parent, np.array((0, 0, 0.05)))
+                way[path] = on / np.linalg.norm(on) * min(0.05, np.linalg.norm(on))
+            b.head, b.tail = head[path], head[path] + way[path]
+            if parent:
+                b.parent = data.edit_bones[rig[parent][0]]
+        bpy.ops.object.mode_set(mode="OBJECT")
+    return obj
+
+
 def _clean(text):
     return re.sub(r"\s+", " ", text).strip()[:50]
 
 
-def build(context, result, ini_path, textures=True, merge=False, mirror=False, parent=None):
+def build(context, result, ini_path, textures=True, merge=False, mirror=False, parent=None, armature=True):
     game = result.game
     tag = game.key.upper()
     root = bpy.data.collections.new(f"{tag} {result.character} - {Path(ini_path).parent.name}"[:60])
@@ -184,6 +218,9 @@ def build(context, result, ini_path, textures=True, merge=False, mirror=False, p
             parts[part] = bpy.data.collections.new(part)
             root.children.link(parts[part])
         return parts[part]
+
+    rigs = {name: _armature(context, name, rig, root, _axes(game, mirror)[0])
+            for name, rig in result.rigs.items()} if armature else {}
 
     for m in result.meshes:  # visible ones come first
         if m.active and m.part not in mains:
@@ -212,6 +249,9 @@ def build(context, result, ini_path, textures=True, merge=False, mirror=False, p
             obj.data.materials.append(_material(m.part, m.textures, materials))
         if merge:
             _weld(context, obj)
+        if m.rig in rigs:
+            obj.parent = rigs[m.rig]
+            obj.modifiers.new("Armature", "ARMATURE").object = rigs[m.rig]
         if not m.active:
             obj.hide_set(True)
             obj.hide_render = True

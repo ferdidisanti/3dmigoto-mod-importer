@@ -39,6 +39,9 @@ class IMPORT_OT_zzz_mod(bpy.types.Operator, ImportHelper):
         name="Mirror (WuWa, Endfield)", default=False,
         description="Show left and right like in the game. If you export again, "
                     "also turn on Mirror Mesh in WWMI Tools / EFMI Tools")
+    armature: BoolProperty(
+        name="Armature (EFF mods)", default=True,
+        description="Also create the skeleton. Only Endfield mods made for EFF contain one")
     layout_override: StringProperty(
         name="UV layout",
         description="Only if UVs look scrambled. Texcoord fields in order, "
@@ -79,7 +82,7 @@ class IMPORT_OT_zzz_mod(bpy.types.Operator, ImportHelper):
             if parent is None and not single:
                 parent = bpy.data.collections.new(Path(self.filepath).stem[:60])
                 context.scene.collection.children.link(parent)
-            root, objs = build(context, result, path, self.textures, self.merge, self.mirror, parent)
+            root, objs = build(context, result, path, self.textures, self.merge, self.mirror, parent, self.armature)
             if result.hashes & shown:
                 # another outfit for the same body: keep it out of the way
                 _layer(context.view_layer.layer_collection, root).hide_viewport = True
