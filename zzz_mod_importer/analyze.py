@@ -120,7 +120,8 @@ class Analyzer:
         self.votes = self.db.vote(hashes, game=self.game.key)
         self.res.game = self.game
         self.res.children = list(self.ini.children.values())
-        self.res.character = self.votes.most_common(1)[0][0] if self.votes else self.ini.path.stem
+        self.res.character = self.votes.most_common(1)[0][0] if self.votes else (
+            self.ini.path.parent.name if self.ini.path.stem.lower() in ("mod", "merged") else self.ini.path.stem)
 
     def _detect(self, hashes):
         votes = self.db.vote(hashes, "game")
@@ -174,6 +175,7 @@ class Analyzer:
 
     def _execute(self, variables):
         groups, draws = {}, []
+        self.variables, self._ht = variables, None
         for sec in self.overrides:
             if self.game.family == "efmi" and re.search(r"(?i)_lod\d+$", sec.name):
                 continue  # the same model again, for when it is far away
@@ -536,9 +538,11 @@ class Analyzer:
         for kind, res in self._hash_textures().get(part, {}).items():
             out.setdefault(kind, res)
         names = [part.lower(), _strip(draw.section.name).lower()]
-        for (_, name), res in self.ini.lookup.items():
+        # in a merged mod every outfit has a texture with the same name
+        own = {draw.section.ns, draw.ib.ns, self.ini.main_ns}
+        for (ns, name), res in self.ini.lookup.items():
             kind = _tex_type(name)
-            if kind and name.startswith("resource") and kind not in out and \
+            if kind and ns in own and name.startswith("resource") and kind not in out and \
                     any(name.startswith("resource" + n) for n in names):
                 out[kind] = res
         paths = {}
@@ -578,14 +582,13 @@ class Analyzer:
 
     def _hash_textures(self):
         """Mods that replace textures by texture hash: `this = ResourceX`."""
-        if not hasattr(self, "_ht"):
+        if self._ht is None:
             self._ht = {}
-            defaults = I.default_variables(self.ini)
             for sec in self.overrides:
                 hit = self.db.textures.get(f"{self.game.key}:{_hash(sec)}")
                 if not hit:
                     continue
-                m = I.Machine(self.ini, defaults, False)
+                m = I.Machine(self.ini, self.variables, False)
                 m.run(sec)
                 if m.this:
                     for part, kind in hit:
