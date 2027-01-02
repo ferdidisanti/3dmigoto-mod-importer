@@ -413,8 +413,8 @@ class Analyzer:
                     tokens += chosen.split()
             elif not any(t.startswith("T") for t in tokens):
                 self.warn(f"{comp_name}: no texcoord buffer, so no UVs")
-            nrm = next(a for name, _, a in fields if name == "NORMAL")[:, :3]
-            if "N4U" in tokens:
+            nrm = next((a[:, :3] for name, _, a in fields if name == "NORMAL"), None)
+            if nrm is not None and "N4U" in tokens:
                 nrm = nrm * 2 - 1
             return {**out, "positions": fields[0][2][:, :3], "normals": nrm,
                     "texcoord": [f for f in fields if f[0].startswith(("COLOR", "TEXCOORD"))],
