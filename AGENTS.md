@@ -1,4 +1,4 @@
-# ZZZ Mod Importer
+# 3DMigoto Mod Importer
 
 ## Project
 

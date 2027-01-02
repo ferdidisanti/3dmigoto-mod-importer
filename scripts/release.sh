@@ -49,6 +49,6 @@ fi
 
 gh release create "$tag" "${files[@]/#/$folder/}" \
   --target "$(git rev-parse HEAD)" \
-  --title "$tag - ZZZ Mod Importer" \
+  --title "$tag - 3DMigoto Mod Importer" \
   --notes-file dist/notes.md \
   --latest
