@@ -87,8 +87,8 @@ class HashDB:
     def vote(self, hashes, key="char", game=None):
         votes = Counter()
         for h in hashes:
-            for v in {c[key] for c in self.by_vb.get(h, []) + self.by_ib.get(h, [])
-                      if game in (None, c["game"])}:
+            for v in sorted({c[key] for c in self.by_vb.get(h, []) + self.by_ib.get(h, [])
+                      if game in (None, c["game"])}):
                 votes[v] += 1
         return votes
 
@@ -118,12 +118,18 @@ class Analyzer:
         self.cache = {}
         self.layouts = {}
         self.overrides = [s for s in self.ini.sections if I.is_override(s)]
-        hashes = {_hash(s) for s in self.overrides}
+        hashes = dict.fromkeys(_hash(s) for s in self.overrides)  # in the order of the ini
         self.res = Result("")
         self.game = GAMES[game] if game else self._detect(hashes)
         self.votes = self.db.vote(hashes, game=self.game.key)
         self.res.game = self.game
         self.res.children = list(self.ini.children.values())
+        # many weapons share their hashes: believe the names in the mod
+        said = re.sub(r"[^a-z0-9]", "", " ".join(
+            [self.ini.path.parent.name, self.ini.path.stem, *(s.name for s in self.overrides)]).lower())
+        for char in self.votes:
+            if char.lower() in said:
+                self.votes[char] += 0.5 + len(char) / 1000
         self.res.character = self.votes.most_common(1)[0][0] if self.votes else (
             self.ini.path.parent.name if self.ini.path.stem.lower() in ("mod", "merged") else self.ini.path.stem)
 
