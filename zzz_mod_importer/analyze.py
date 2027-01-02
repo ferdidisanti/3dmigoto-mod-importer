@@ -257,7 +257,8 @@ class Analyzer:
 
         fallback = None
         for g in sorted(groups.values(), key=rank, reverse=True):
-            roles = self._roles(g.vbs)
+            # in a pack several outfits replace the same part: use the buffers from the same ini
+            roles = self._roles(sorted(g.vbs, key=lambda v: v.ns != draw.ib.ns))
             if "position" not in roles:
                 continue
             roles.update({k: v for k, v in self._roles(draw.vbs.values()).items()})
