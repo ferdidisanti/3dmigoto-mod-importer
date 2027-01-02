@@ -6,6 +6,7 @@
 - The code is in `zzz_mod_importer/`.
 - Run the tests with `python -m unittest discover tests` (needs `numpy`). The tests that need Blender run only if `bpy` is installed.
 - `tools/build_db.py` rebuilds the hash table after a game update. Its first lines explain how.
+- The version is in `zzz_mod_importer/__init__.py`. To make a release, change it and add a `## 1.2.3` part with its notes to `CHANGELOG.md`. After the merge, `.github/workflows/release.yml` runs `scripts/release.sh`, which builds the zip with `tools/package.py` and publishes it. To check it without publishing, run `bash scripts/release.sh --dry-run`.
 
 ## Workflow
 
