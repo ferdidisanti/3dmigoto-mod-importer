@@ -3,6 +3,7 @@
 ## Project
 
 - It is a Blender add-on that opens finished 3DMigoto mods of Zenless Zone Zero. It is written in Python.
+- The code is in `zzz_mod_importer/`.
 
 ## Workflow
 
