@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0
+
+- Open Endfield mods made for the EFF loader (`.effres`), with bone names, armature and shape keys.
+- Open `.7z` files directly, and `.rar` files with the unpacker of the system.
+- Load textures of Wuthering Waves mods that use RabbitFX.
+- Fix names that changed between imports when several weapons share a hash.
+- Fix a crash on models without normals.
+
 ## 0.2.1
 
 - Fix missing textures and wrong object names in Endfield mods.

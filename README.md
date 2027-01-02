@@ -1,26 +1,34 @@
 # 3DMigoto Mod Importer
 
-A Blender add-on that opens **finished** 3DMigoto mods: mesh, UVs, vertex colours, normals,
+A Blender add-on that opens **finished** 3DMigoto mods, and Endfield mods made for EFF: mesh, UVs, vertex colours, normals,
 bone weights, textures and toggles. Blender 4.2 or newer.
 
 | Game | Tested on |
 |---|---|
 | Zenless Zone Zero | real mods; 10 characters exported again with XXMI Tools without a difference |
 | Genshin Impact | over 100 real mod files; 8 models exported again with XXMI Tools |
-| Wuthering Waves | 3 real mods; 3 models exported again with WWMI Tools, shape keys included |
-| Honkai: Star Rail | 6 real mods; 7 models exported again with XXMI Tools |
+| Wuthering Waves | 7 real mods; 3 models exported again with WWMI Tools, shape keys included |
+| Honkai: Star Rail | 8 real mods; 7 models exported again with XXMI Tools |
 | Honkai Impact 3rd | 6 real mods; usually recognised as Genshin, which has the same format |
-| Arknights: Endfield | 5 real mods; one test model made with EFMI Tools |
+| Arknights: Endfield | 5 real EFMI mods, one test model made with EFMI Tools; 4 real EFF mods (`.effres`) |
 
 ## Install
 
 1. Download `zzz_mod_importer.zip` from the [latest release](https://github.com/ferdidisanti/3dmigoto-mod-importer/releases/latest).
 2. Blender: `Edit > Preferences > Add-ons`, menu in the top right corner, `Install from Disk...`, pick that file.
-3. `File > Import > 3DMigoto Mod (.ini, .zip)` and pick the downloaded `.zip`, or drag it into the 3D view.
+3. `File > Import > 3DMigoto Mod (.ini, .zip, .7z, .rar)` and pick the downloaded file, or drag it into the 3D view.
 
-A `.zip` is unpacked into a folder next to it, because Blender keeps using the textures there.
-Unpack `.rar` and `.7z` yourself and pick the `.ini`. If a pack has a master `.ini`
+An archive is unpacked into a folder next to it, because Blender keeps using the textures there.
+Programs and scripts in it are left out. If a pack has a master `.ini`
 (`Master....ini`, `merged.ini`), pick that one: it brings all outfits.
+
+| Archive | What it needs |
+|---|---|
+| `.zip`, `.7z` | nothing |
+| `.rar` | an unpacker, because RAR is a closed format: the `tar` of Windows or macOS, 7-Zip, or WinRAR/unrar. The add-on finds it by itself. On Linux install `libarchive-tools` or `unrar`. |
+
+Archives with a password have to be unpacked by hand. RAR was tested on Linux only; if Windows' own
+`tar` is too old for it, install [7-Zip](https://www.7-zip.org).
 
 | Option | Meaning |
 |---|---|
@@ -28,6 +36,7 @@ Unpack `.rar` and `.7z` yourself and pick the `.ini`. If a pack has a master `.i
 | Toggles | *Everything* also imports outfits/parts that are off by default, hidden (click the eye in the Outliner). |
 | Merge seam vertices | Easier editing; off = exact copy. |
 | Mirror | Wuthering Waves / Endfield only: the same switch as in WWMI Tools and EFMI Tools. |
+| Armature | EFF mods only: also create the skeleton, so the model can be posed. |
 | UV layout | Only if the UVs look scrambled, e.g. `C4 T8 T4 T4`. |
 
 ## Put it back in the game
@@ -47,6 +56,9 @@ character's folder from [WWMI-Assets](https://github.com/SpectrumQT/WWMI-Assets)
 folder; the collection of the import is the component collection.
 
 The export is a new, plain mod: toggle keys and custom shaders in the old `.ini` are not carried over.
+
+Endfield mods for **EFF** are for looking, posing and taking apart. To change one and put it back in the
+game, use the importer of [EFF Blender](https://github.com/ssice-a/EFF-blender), which its exporter needs.
 
 ## How a mod works
 
@@ -69,11 +81,11 @@ Blender cannot open these because they are bare numbers without a description. T
 
 ## Not possible / not included
 
-- Bones have numbers, not names, and there is no armature: mods do not contain a skeleton.
+- Bones have numbers, not names, and there is no armature: 3DMigoto mods do not contain a skeleton. EFF mods do.
 - Parts the mod does not replace (often the face) are not in its files.
 - Texture-only mods contain no model.
-- Shape keys are imported for Wuthering Waves only. Other shader animation is ignored; you get the base mesh.
-- Endfield mods for the **EFF** loader (`.effres` files) are not 3DMigoto mods and do not open.
+- Shape keys are imported for Wuthering Waves and EFF only. Other shader animation is ignored; you get the base mesh.
+- EFF effects, physics, animations and material settings are not imported. Mods for EFF 1 (no `format=3`) do not open.
 - Azur Promilia and other games are not supported.
 
 ## Development
