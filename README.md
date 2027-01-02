@@ -8,9 +8,9 @@ bone weights, textures and toggles. Blender 4.2 or newer.
 | Zenless Zone Zero | real mods; 10 characters exported again with XXMI Tools without a difference |
 | Genshin Impact | over 100 real mod files; 8 models exported again with XXMI Tools |
 | Wuthering Waves | 3 real mods; 3 models exported again with WWMI Tools, shape keys included |
-| Honkai: Star Rail | **no real mods**; 7 models packed, opened and exported again with XXMI Tools |
+| Honkai: Star Rail | 6 real mods; 7 models exported again with XXMI Tools |
 | Honkai Impact 3rd | 6 real mods; usually recognised as Genshin, which has the same format |
-| Arknights: Endfield | **no real mods**; one test model exported with EFMI Tools |
+| Arknights: Endfield | 5 real mods; one test model made with EFMI Tools |
 
 ## Install
 
@@ -73,6 +73,7 @@ Blender cannot open these because they are bare numbers without a description. T
 - Parts the mod does not replace (often the face) are not in its files.
 - Texture-only mods contain no model.
 - Shape keys are imported for Wuthering Waves only. Other shader animation is ignored; you get the base mesh.
+- Endfield mods for the **EFF** loader (`.effres` files) are not 3DMigoto mods and do not open.
 - Azur Promilia and other games are not supported.
 
 ## Development

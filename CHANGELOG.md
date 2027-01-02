@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.1
+
+- Fix missing textures and wrong object names in Endfield mods.
+- Do not import the simplified far-away copies of Endfield models.
+- Read bones of rigid Endfield parts.
+- Explain that mods for the EFF loader are not supported.
+
 ## 0.2.0
 
 - Support Genshin Impact, Honkai: Star Rail, Honkai Impact 3rd, Wuthering Waves and Arknights: Endfield.
