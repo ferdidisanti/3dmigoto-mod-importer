@@ -52,6 +52,7 @@ class Group:
     name: str
     comp: dict | None = None
     vbs: list = field(default_factory=list)
+    names: set = field(default_factory=set)
 
 
 class HashDB:
@@ -157,7 +158,6 @@ class Analyzer:
                     (x for x in groups.values() if named in x.names), None)
                 if g is None:
                     g = groups[key] = Group(key, comp)
-                    g.names = set()
                 g.names.add(named)
                 g.comp = g.comp or comp
                 g.vbs += [v for v in vbs if v not in g.vbs]
