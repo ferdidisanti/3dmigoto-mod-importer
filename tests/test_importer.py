@@ -1,0 +1,282 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""python -m unittest discover tests     (Blender tests run if bpy is importable)"""
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).parent.parent))
+from zzz_mod_importer import buffers as B, ini as I  # noqa: E402
+from zzz_mod_importer.analyze import analyze  # noqa: E402
+
+try:
+    import bpy
+except ImportError:
+    bpy = None
+
+# real hashes: Anby's body
+BLEND, IB, TEX_DIFFUSE = "137cbdbe", "4816de84", "215ff74d"
+
+
+def grid(n=12, offset=0.0):
+    """Synthetic wavy sheet with unit normals, smooth UVs and two bones."""
+    u, v = [a.ravel().astype("f4") for a in np.meshgrid(np.linspace(0.05, .95, n), np.linspace(0.05, .95, n))]
+    pos = np.column_stack([u + offset, v, np.sin(u * 3)]).astype("f4")
+    nrm = np.tile(np.array([0, 0, 1], "f4"), (len(u), 1))
+    tan = np.tile(np.array([1, 0, 0, 1], "f4"), (len(u), 1))
+    q = np.arange(n * (n - 1)).reshape(-1, n)[:, :-1].ravel()
+    faces = np.concatenate([np.column_stack([q, q + 1, q + n]), np.column_stack([q + 1, q + n + 1, q + n])])
+    return pos, nrm, tan, np.column_stack([u, v]), faces
+
+
+def write(d, name, offset=0.0, layout="C4 T4 T8 T4", index="<u4"):
+    pos, nrm, tan, uv, faces = grid(offset=offset)
+    n = len(pos)
+    (d / f"{name}Position.buf").write_bytes(np.hstack([pos, nrm, tan]).tobytes())
+    w = np.zeros((n, 4), "f4")
+    w[:, 0], w[:, 1] = .75, .25
+    i = np.tile(np.array([3, 1, 0, 0], "u4"), (n, 1))
+    (d / f"{name}Blend.buf").write_bytes(np.hstack([w.view("u1"), i.view("u1")]).tobytes())
+    cols, k = [], 0
+    for t in layout.split():
+        if t == "C4":
+            cols.append(np.tile(np.array([128, 64, 0, 255], "u1"), (n, 1)))
+        else:
+            data = uv if k != 1 else uv * 2 - 1
+            cols.append(np.ascontiguousarray(data.astype("<f2" if t == "T4" else "<f4")).view("u1").reshape(n, -1))
+            k += 1
+    tex = np.hstack(cols)
+    (d / f"{name}Texcoord.buf").write_bytes(tex.tobytes())
+    (d / f"{name}.ib").write_bytes(faces.astype(index).tobytes())
+    return tex.shape[1], faces.size
+
+
+def resources(name, stride=20, fmt="DXGI_FORMAT_R32_UINT", suffix="", folder=""):
+    out = ""
+    for role, s in (("Position", 40), ("Blend", 32), ("Texcoord", stride)):
+        out += f"[Resource{name}{role}{suffix}]\ntype = Buffer\nstride = {s}\nfilename = {folder}{name}{role}.buf\n"
+    return out + f"[Resource{name}IB{suffix}]\ntype = Buffer\nformat = {fmt}\nfilename = {folder}{name}.ib\n"
+
+
+SIMPLE = """
+[TextureOverrideBodyBlend]
+hash = {blend}
+handling = skip
+if DRAW_TYPE == 2 || DRAW_TYPE == 4
+  vb1 = ResourceBodyTexcoord
+  vb2 = ResourceBodyBlend
+elif DRAW_TYPE == 1
+  vb0 = ResourceBodyPosition
+  vb2 = ResourceBodyBlend
+  Draw = 144, 0
+endif
+[TextureOverrideBodyA]
+hash = {ib}
+match_first_index = 0
+handling = skip
+ib = ResourceBodyIB
+{draws}
+"""
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name) / "mod"
+        self.dir.mkdir()
+        self.addCleanup(self.tmp.cleanup)
+
+    def ini(self, text, name="mod.ini"):
+        p = self.dir / name
+        p.write_text(text, "utf-8")
+        return p
+
+
+class Expressions(unittest.TestCase):
+    def test_values(self):
+        v = {"$\\m\\a": 2.0, "$\\other\\b": 5.0, "draw_type": 1.0}
+        for expr, want in [("$a == 2", 1), ("$A==1||$a==2", 1), ("!($a > 1) && 1", 0), ("$\\other\\b - 1 == 4", 1),
+                           ("DRAW_TYPE == 2", 0), ("$a % 2 === 0", 1), ("-$a * 3 + 1", -5), ("$a !== 2", 0),
+                           ("$nope == 1", None), ("$nope == 1 && 0", 0), ("ps->srv_type(3) > 0", None), ("(", None)]:
+            self.assertEqual(I.evaluate(expr, I.scoped(v, "m")), want, expr)
+
+
+class Mods(Base):
+    def test_unknown_hashes_still_work(self):
+        stride, n = write(self.dir, "Body")
+        r = analyze(self.ini(SIMPLE.format(blend="00000000", ib="00000001", draws=f"drawindexed = {n}, 0, 0")
+                             + resources("Body", stride)))
+        (m,) = r.meshes
+        self.assertEqual((m.part, m.from_db, len(m.faces), m.group_count, m.active), ("BodyA", False, n // 3, 4, True))
+        self.assertEqual([t for _, t, _ in m.texcoord], "C4 T4 T8 T4".split())
+        self.assertEqual(r.warnings, [])
+
+    def test_known_hash_names_and_removed_part(self):
+        stride, n = write(self.dir, "Body")
+        r = analyze(self.ini(SIMPLE.format(blend=BLEND, ib=IB, draws=f"drawindexed = {n}, 0, 0") + resources("Body", stride)))
+        self.assertEqual((r.character, r.meshes[0].part), ("Anby", "AnbyBodyA"))
+        self.assertEqual([p[0] for p in r.placeholders], ["AnbyBodyB"])
+
+    def test_draw_toggles(self):
+        stride, n = write(self.dir, "Body")
+        h = n // 2 // 3 * 3
+        ini = self.ini("[Constants]\nglobal persist $hat = 1\nglobal $active = 0\n[KeyHat]\nkey = h\ntype = cycle\n$hat = 0,1\n"
+                       + SIMPLE.format(blend=BLEND, ib=IB, draws=f"""
+; Base (100)
+drawindexed = {h}, 0, 0
+if $active == 1 && $hat == 1
+  ; Hat (44)
+  drawindexed = {n - h}, {h}, 0
+else
+  ; Bald cap (44)
+  drawindexed = {n - h - 3}, {h}, 0
+endif""") + resources("Body", stride))
+        got = {m.label: m.active for m in analyze(ini).meshes}
+        self.assertEqual(got, {"Base": True, "Hat": True, "Bald cap": False})
+        self.assertEqual({m.label for m in analyze(ini, all_variants=False).meshes}, {"Base", "Hat"})
+
+    def test_merged_mod(self):
+        """genshin_merge_mods style: whole outfits switched by $swapvar."""
+        for k in (0, 1, 2):
+            (self.dir / str(k)).mkdir()
+            stride, n = write(self.dir / str(k), "Body", offset=k)
+
+        def switch(role, slot, extra=""):
+            s = ""
+            for k in (0, 1, 2):
+                s += f"{'if' if not k else 'else if'} $swapvar == {k}\n  {slot} = ResourceBody{role}.{k}\n{extra}"
+            return s + "endif\n"
+        res = "".join(resources("Body", stride, suffix=f".{k}", folder=f"{k}\\") for k in (0, 1, 2))
+        r = analyze(self.ini(f"""[Constants]
+global persist $swapvar = 1
+[TextureOverrideBodyBlend]
+hash = {BLEND}
+run = CommandListBodyBlend
+[TextureOverrideBodyTexcoord]
+hash = a33e8b5e
+run = CommandListBodyTexcoord
+[TextureOverrideBodyA]
+hash = {IB}
+match_first_index = 0
+run = CommandListBodyA
+[CommandListBodyBlend]
+{switch("Position", "vb0")}{switch("Blend", "vb2")}
+[CommandListBodyTexcoord]
+{switch("Texcoord", "vb1")}
+[CommandListBodyA]
+{switch("IB", "ib", "  drawindexed = auto" + chr(10))}
+{res}"""))
+        got = {m.variant: (m.active, round(float(m.positions[:, 0].min()))) for m in r.meshes}
+        self.assertEqual(got, {"": (True, 1), "swapvar=0": (False, 0), "swapvar=2": (False, 2)})
+
+    def test_other_layouts(self):
+        for layout in ["C4 T8 T4 T4", "C4 T4 T8 T4", "C4 T4 T8 T4 T4", "C4 T8 T8 T8", "C4 T8 T8 T8 T8 T8 T8"]:
+            with self.subTest(layout):
+                stride, n = write(self.dir, "Body", layout=layout)
+                r = analyze(self.ini(SIMPLE.format(blend=BLEND, ib=IB, draws=f"drawindexed = {n}, 0, 0")
+                                     + resources("Body", stride)))
+                self.assertEqual(" ".join(t for _, t, _ in r.meshes[0].texcoord), layout)
+                uv = next(a for name, _, a in r.meshes[0].texcoord if name == "TEXCOORD")
+                self.assertAlmostEqual(float(uv.max()), .95, 2)
+
+    def test_r16_indices_and_implicit_draw(self):
+        stride, n = write(self.dir, "Body", index="<u2")
+        r = analyze(self.ini(SIMPLE.format(blend=BLEND, ib=IB, draws="")
+                             + resources("Body", stride, "DXGI_FORMAT_R16_UINT")))
+        self.assertEqual(len(r.meshes[0].faces), n // 3)
+
+    def test_textures(self):
+        stride, n = write(self.dir, "Body")
+        for f in ("a.dds", "b.dds"):
+            (self.dir / f).write_bytes(b"x")
+        r = analyze(self.ini(SIMPLE.format(
+            blend=BLEND, ib=IB, draws=f"Resource\\ZZMI\\NormalMap = ref ResourceX\ndrawindexed = {n}, 0, 0")
+            + resources("Body", stride) + f"""[TextureOverrideTex]
+hash = {TEX_DIFFUSE}
+this = ResourceY
+[ResourceX]
+filename = A.DDS
+[ResourceY]
+filename = b.dds
+"""))
+        self.assertEqual({k: v.name for k, v in r.meshes[0].textures.items()}, {"NormalMap": "a.dds", "Diffuse": "b.dds"})
+
+    def test_cannot_read_outside_mod_folder(self):
+        stride, n = write(self.dir.parent, "Body")
+        r = analyze(self.ini(SIMPLE.format(blend=BLEND, ib=IB, draws=f"drawindexed = {n}, 0, 0")
+                             + resources("Body", stride, folder="..\\")))
+        self.assertEqual(r.meshes, [])
+        self.assertTrue(any("outside the mod folder" in w for w in r.warnings))
+
+    def test_broken_files_do_not_crash(self):
+        stride, n = write(self.dir, "Body")
+        p = self.dir / "BodyPosition.buf"
+        p.write_bytes(p.read_bytes()[:40 * 100 + 7])
+        r = analyze(self.ini(SIMPLE.format(blend=BLEND, ib=IB, draws=f"drawindexed = {n}, 0, 0") + resources("Body", stride)))
+        self.assertTrue(r.meshes and any("dropped" in w for w in r.warnings))
+        r = analyze(self.ini("[A\n]]\nif\nelse\nendif\nendif\n[CommandListX]\nrun = CommandListX\n[TextureOverrideQ]\nhash=1\nrun=CommandListX"))
+        self.assertEqual(r.meshes, [])
+
+    def test_texture_only_mod_is_explained(self):
+        r = analyze(self.ini("[TextureOverrideT]\nhash = 1\nthis = ResourceT\n[ResourceT]\nfilename = t.dds"))
+        self.assertIn("texture-only", r.warnings[-1])
+
+
+class Blend(unittest.TestCase):
+    def test_stride_8_formats(self):
+        rigid = np.tile(np.array([5, 1], "<u4"), (9, 1)).view("u1").reshape(9, 8)
+        w, i, _ = B.decode_blend(rigid)
+        self.assertEqual((w.sum(), i.max()), (9, 5))
+        zero = np.tile(np.array([0, 1], "<u4"), (9, 1)).view("u1").reshape(9, 8)
+        self.assertEqual(B.decode_blend(zero)[0].sum(), 9)
+        packed = np.tile(np.array([200, 55, 0, 0, 7, 2, 0, 0], "u1"), (9, 1))
+        w, i, _ = B.decode_blend(packed)
+        self.assertAlmostEqual(float(w[0].sum()), 1, 5)
+        self.assertEqual(i[0].tolist(), [7, 2, 0, 0])
+
+
+@unittest.skipUnless(bpy, "needs Blender's bpy module")
+class Blender(Base):
+    @classmethod
+    def setUpClass(cls):
+        import zzz_mod_importer
+        zzz_mod_importer.register()
+        cls.addClassCleanup(zzz_mod_importer.unregister)
+
+    def load(self, **kw):
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        stride, n = write(self.dir, "Body")
+        # add the first triangle again, flipped: a double-sided face
+        ib = np.fromfile(self.dir / "Body.ib", "<u4")
+        np.concatenate([ib, ib[:3][::-1]]).tofile(self.dir / "Body.ib")
+        ini = self.ini(SIMPLE.format(blend=BLEND, ib=IB, draws=f"""drawindexed = {n + 3}, 0, 0
+if $x == 1
+; Extra
+drawindexed = 30, 0, 0
+endif""") + "[Constants]\nglobal $x = 0\n" + resources("Body", stride))
+        self.assertEqual(bpy.ops.import_scene.zzz_mod(filepath=str(ini), **kw), {"FINISHED"})
+        return n
+
+    def test_objects(self):
+        n = self.load()
+        o = bpy.data.objects["AnbyBodyA"]
+        self.assertEqual(len(o.data.polygons), n // 3 + 1)
+        self.assertEqual([u.name for u in o.data.uv_layers], ["TEXCOORD.xy", "TEXCOORD1.xy", "TEXCOORD2.xy"])
+        self.assertEqual([g.name for g in o.vertex_groups], list("0123"))
+        self.assertAlmostEqual(o.vertex_groups["3"].weight(0), .75)
+        self.assertTrue(bpy.data.objects["Extra"].hide_get())
+        self.assertEqual(len(bpy.data.objects["AnbyBodyB"].data.vertices), 0)
+        self.assertLess(max(v.co.x for v in o.data.vertices), 0)  # mirrored like XXMI Tools
+        self.assertGreater(o.data.corner_normals[0].vector.z, .99)
+        self.assertGreater(o.data.polygons[0].normal.z, 0)
+
+    def test_merge(self):
+        self.load(merge=True, variants="DEFAULT")
+        self.assertNotIn("Extra", bpy.data.objects)
+        self.assertEqual(len(bpy.data.objects["AnbyBodyA"].data.vertices), 144)
+
+
+if __name__ == "__main__":
+    unittest.main()
