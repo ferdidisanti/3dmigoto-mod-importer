@@ -14,7 +14,7 @@ bone weights, textures and toggles. Blender 4.2 or newer.
 
 ## Install
 
-1. Download `zzz_mod_importer.zip` from the [latest release](https://github.com/ferdidisanti/3dmigoto-mod-importer/releases/latest).
+1. Download `migoto_mod_importer.zip` from the [latest release](https://github.com/ferdidisanti/3dmigoto-mod-importer/releases/latest).
 2. Blender: `Edit > Preferences > Add-ons`, menu in the top right corner, `Install from Disk...`, pick that file.
 3. `File > Import > 3DMigoto Mod (.ini, .zip, .7z, .rar)` and pick the downloaded file, or drag it into the 3D view.
 

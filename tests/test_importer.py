@@ -12,9 +12,9 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from zzz_mod_importer import buffers as B, ini as I  # noqa: E402
-from zzz_mod_importer import archive as Z  # noqa: E402
-from zzz_mod_importer.analyze import analyze  # noqa: E402
+from migoto_mod_importer import buffers as B, ini as I  # noqa: E402
+from migoto_mod_importer import archive as Z  # noqa: E402
+from migoto_mod_importer.analyze import analyze  # noqa: E402
 
 try:
     import bpy
@@ -687,9 +687,9 @@ class Archives(Base):
 class Blender(EffBase):
     @classmethod
     def setUpClass(cls):
-        import zzz_mod_importer
-        zzz_mod_importer.register()
-        cls.addClassCleanup(zzz_mod_importer.unregister)
+        import migoto_mod_importer
+        migoto_mod_importer.register()
+        cls.addClassCleanup(migoto_mod_importer.unregister)
 
     def load(self, **kw):
         bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -702,7 +702,7 @@ if $x == 1
 ; Extra
 drawindexed = 30, 0, 0
 endif""") + "[Constants]\nglobal $x = 0\n" + resources("Body", stride))
-        self.assertEqual(bpy.ops.import_scene.zzz_mod(filepath=str(ini), **kw), {"FINISHED"})
+        self.assertEqual(bpy.ops.import_scene.migoto_mod(filepath=str(ini), **kw), {"FINISHED"})
         return n
 
     def test_objects(self):
@@ -722,7 +722,7 @@ endif""") + "[Constants]\nglobal $x = 0\n" + resources("Body", stride))
         for armature in (True, False):
             bpy.ops.wm.read_factory_settings(use_empty=True)
             ini = self.eff(EFF_INI.replace("dds=", "none="))
-            self.assertEqual(bpy.ops.import_scene.zzz_mod(filepath=str(ini), armature=armature), {"FINISHED"})
+            self.assertEqual(bpy.ops.import_scene.migoto_mod(filepath=str(ini), armature=armature), {"FINISHED"})
             body = bpy.data.objects["Body"]
             self.assertEqual([g.name for g in body.vertex_groups], ["Root", "Hip"])
             self.assertEqual(body.data.shape_keys.key_blocks["Smile"].value, 0.5)

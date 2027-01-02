@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Rebuild zzz_mod_importer/hashdb.json from checkouts of the asset repositories
+"""Rebuild migoto_mod_importer/hashdb.json from checkouts of the asset repositories
 (run after game updates; games that are not given keep their current entries).
 
     python tools/build_db.py zzz=ZZ-Model-Importer-Assets gi=GI-Model-Importer-Assets \\
@@ -20,9 +20,9 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from zzz_mod_importer.buffers import TOKENS  # noqa: E402
+from migoto_mod_importer.buffers import TOKENS  # noqa: E402
 
-OUT = Path(__file__).parent.parent / "zzz_mod_importer" / "hashdb.json"
+OUT = Path(__file__).parent.parent / "migoto_mod_importer" / "hashdb.json"
 TOK = {(sem, fmt): t for t, (sem, _, _, fmt) in TOKENS.items()}
 
 

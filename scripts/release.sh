@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Publishes the version in zzz_mod_importer/__init__.py as a GitHub release.
+# Publishes the version in migoto_mod_importer/__init__.py as a GitHub release.
 # With --dry-run it only builds the files and the notes in dist/.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-version=$(sed -n 's/.*"version": (\(.*\), \(.*\), \(.*\)),.*/\1.\2.\3/p' zzz_mod_importer/__init__.py)
+version=$(sed -n 's/.*"version": (\(.*\), \(.*\), \(.*\)),.*/\1.\2.\3/p' migoto_mod_importer/__init__.py)
 if ! [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-  echo "The version in zzz_mod_importer/__init__.py is not like 1.2.3: $version"
+  echo "The version in migoto_mod_importer/__init__.py is not like 1.2.3: $version"
   exit 1
 fi
 if [ "$version" = 0.0.0 ]; then
@@ -38,7 +38,7 @@ python -m unittest discover tests
 
 python tools/package.py
 folder=dist
-files=("zzz_mod_importer.zip")
+files=("migoto_mod_importer.zip")
 
 printf '\n## SHA-256\n\n```\n%s\n```\n' "$(cd "$folder" && sha256sum -t "${files[@]}" | sed 's/ \*/  /')" >> dist/notes.md
 
