@@ -8,6 +8,7 @@ buffers get bound and which index ranges get drawn.
 """
 import itertools
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -77,12 +78,27 @@ class IniFile:
         self.sections = []           # sections of the chosen ini, in order
         self.lookup = {}             # (ns, name_lower) -> Section
         self.base_dir = {}           # ns -> folder for relative filenames
-        self.main_ns = self._load(self.path, main=True)
+        self.markers = Counter()     # which game importers the inis talk to
+        self.children = {}           # ns -> path, inis that a master ini switches on
+        others = {}                  # ns -> (path, sections, text)
+        self.main_ns = self._load(self.path, others, main=True)
         for other in sorted(self.root.rglob("*.ini")):
             if other.resolve() != self.path and not other.name.lower().startswith("disabled"):
-                self._load(other, main=False)
+                self._load(other, others, main=False)
+        self._adopt(others)
 
-    def _load(self, path, main):
+    def _adopt(self, others):
+        """A merged mod's master ini only holds the variables; the models sit in
+        inis that test them (`if $\\belle\\master\\swapvar == 3`). Run those too."""
+        if any(is_override(s) and binds_buffers(s.body, self, s.ns) for s in self.sections):
+            return
+        token = f"\\{self.main_ns}\\"
+        for ns, (path, sections, text) in others.items():
+            if token in text and any(is_override(s) for s in sections):
+                self.sections += sections
+                self.children[ns] = path
+
+    def _load(self, path, others, main):
         if path.stat().st_size > MAX_INI_BYTES:
             if main:
                 raise ValueError(f"{path.name} is too large to be a mod ini")
@@ -94,6 +110,8 @@ class IniFile:
                 break
             except UnicodeDecodeError:
                 continue
+        for m in re.findall(r"\\(zzmi|gimi|srmi|himi|wwmi|efmi)(?:v\d+)?\\", text.lower()):
+            self.markers[m] += 1
         ns = str(path.relative_to(self.root)).replace("/", "\\").lower()
         blocks, name, buf = [], None, []
         for line in text.splitlines():
@@ -108,13 +126,17 @@ class IniFile:
                 buf.append(line)
         blocks.append((name, buf))
         self.base_dir.setdefault(ns, path.parent)
+        sections = []
         for name, buf in blocks:
             if name is None:
                 continue
             sec = Section(name, ns, parse_body(buf))
             self.lookup.setdefault((ns, name.lower()), sec)
-            if main:
-                self.sections.append(sec)
+            sections.append(sec)
+        if main:
+            self.sections = sections
+        else:
+            others.setdefault(ns, (path, sections, text.lower()))
         return ns
 
     def find(self, name, ns):
@@ -251,6 +273,10 @@ class Draw:
     vbs: dict
 
 
+def is_override(sec):
+    return sec.name.lower().startswith("textureoverride")
+
+
 class Machine:
     """Executes sections for one assignment of toggle variables."""
 
@@ -317,8 +343,18 @@ class Machine:
             target = self.ini.find(value, ns)
             if target and target.name.lower().startswith("commandlist"):
                 self._body(target.body, target.ns, active, cond, depth + 1)
+        elif key.startswith("commandlist\\") and "callback" in key:
+            # EFMI: hands our draw commands to its library, which runs them
+            target = self.ini.find(re.sub(r"(?i)^ref\s+", "", value), ns)
+            if target:
+                self._body(target.body, target.ns, active, cond, depth + 1)
         elif key == "drawindexed":
             self._draw(value, comment, active, cond)
+        elif key == "drawindexedinstanced":
+            # count, INSTANCES, start, base, first instance
+            v = [x.strip() for x in value.split(",")]
+            if len(v) >= 4:
+                self._draw(",".join((v[0], v[2], v[3])), comment, active, cond)
         elif not active:
             return
         elif key.startswith("$"):
@@ -333,16 +369,19 @@ class Machine:
                 self.vbs[key] = res
         elif key == "this":
             self.this = self._resource(value, ns)
+            # HI3 part 2 and Star Rail weapons swap buffers this way
+            if self.this and self.this.get("stride") and self.this.get("filename"):
+                self.vbs["this"] = self.this
         elif key.startswith("resource"):
             target = self._resource(value, ns)
-            m = re.fullmatch(r"resource\\zzmi\\(\w+)", key)
+            m = re.fullmatch(r"resource\\(?:zzmi|gimi|srmi|himi)\\(\w+)", key)
             if m:
                 if target:
                     self.textures[_ALIASES.get(m.group(1), m.group(1))] = target
             else:
                 sec = self.ini.find(key, ns)
                 self.alias[(sec.ns, sec.name.lower()) if sec else (ns, key)] = target
-        elif re.fullmatch(r"ps-t\d+", key):
+        elif re.fullmatch(r"ps-t(\d+|\[\w+\])", key):
             res = self._resource(value, ns)
             if res:
                 self.textures[key] = res
@@ -420,10 +459,29 @@ def default_variables(ini):
                 v = evaluate(value, scoped(out, ns))
                 out[var_key(m.group(0), ns)] = 0.0 if v is UNKNOWN else v
     for key in out:
-        # "$active" means "character is on screen": always true for us
-        if key.rsplit("\\", 1)[-1].startswith("active"):
+        name = key.rsplit("\\", 1)[-1]
+        if is_state(name) and not name.startswith(_ZERO):
             out[key] = 1.0
     return out
+
+
+# Not toggles: "the character is on screen", "the mod is loaded" (always true for
+# us) and WWMI/EFMI bookkeeping (keeps its initial value)
+_ZERO = ("lod_level", "state_id", "mod_id", "component_id", "shapekey")
+_ONE = ("active", "mod_enabled", "object_detected")
+
+
+def is_state(name):
+    return name.startswith(_ONE + _ZERO)
+
+
+def run_present(ini, variables):
+    """WWMI/EFMI Tools compute the visibility of each object once per frame."""
+    m = Machine(ini, variables, False)
+    for sec in ini.sections:
+        if sec.name.lower() == "present":
+            m.run(sec)
+    return {k: v if not is_state(k.rsplit("\\", 1)[-1]) else variables.get(k, v) for k, v in m.vars.items()}
 
 
 def buffer_variants(ini, defaults):
@@ -444,13 +502,13 @@ def buffer_variants(ini, defaults):
                 for expr, _ in st[1]:
                     for var, num in re.findall(r"(\$[\\\w.]+)\s*={2,3}\s*(-?\d+(?:\.\d+)?)", expr or ""):
                         k = var_key(var, ns)
-                        if k in defaults and not k.rsplit("\\", 1)[-1].startswith("active"):
+                        if k in defaults and not is_state(k.rsplit("\\", 1)[-1]):
                             values.setdefault(k, {defaults[k]: None})[float(num)] = None
             for _, b in st[1]:
                 scan(b, ns, depth + 1)
 
     for sec in ini.sections:
-        if sec.name.lower().startswith("textureoverride"):
+        if is_override(sec):
             scan(sec.body, sec.ns, 0)
     combos = 1
     for v in values.values():

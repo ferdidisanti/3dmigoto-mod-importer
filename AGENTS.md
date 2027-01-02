@@ -2,7 +2,7 @@
 
 ## Project
 
-- It is a Blender add-on (4.2 or newer) that opens finished 3DMigoto mods of Zenless Zone Zero. It is written in Python.
+- It is a Blender add-on (4.2 or newer) that opens finished 3DMigoto mods of six games. It is written in Python.
 - The code is in `zzz_mod_importer/`.
 - Run the tests with `python -m unittest discover tests` (needs `numpy`). The tests that need Blender run only if `bpy` is installed.
 - `tools/build_db.py` rebuilds the hash table after a game update. Its first lines explain how.
