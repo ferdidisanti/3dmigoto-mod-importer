@@ -637,6 +637,8 @@ class Analyzer:
         if any(st[1].startswith("ps-t") or st[1] == "this"
                for s in self.overrides for st in I.walk(s.body)):
             self.warn("This looks like a texture-only mod: it contains no 3D model.")
+        elif not self.overrides and ".effres" in self.ini.path.read_text("utf-8", "replace").lower():
+            self.warn("This Endfield mod is made for the EFF loader, not for 3DMigoto/EFMI. Its .effres files are not supported.")
         elif not self.overrides:
             self.warn("No [TextureOverride...] sections here. Is this the mod's main .ini?")
         else:

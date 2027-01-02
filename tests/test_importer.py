@@ -310,6 +310,67 @@ filename = S.ib
         self.assertEqual(B.ef_blend(np.hstack([w.view("u1").reshape(50, 4), wide]))[1][0].tolist(), [300, 7])
 
 
+    def test_endfield_ini(self):
+        """Structure of real EFMI Tools mods: explanations, far-away copies and texture names."""
+        pos, nrm, tan, uv, faces = grid()
+        n = len(pos)
+        up = np.full((n, 1), 1 << 30, "<u4").view("u1").reshape(n, 4)  # normal 0 0 1
+        np.hstack([pos.view("u1").reshape(n, 12), up]).tofile(self.dir / "VB0.buf")
+        uv.astype("<f4").tofile(self.dir / "VB1.buf")
+        np.tile(np.array([65535, 0], "<u2"), (n, 1)).tofile(self.dir / "VB2.buf")
+        faces.astype("<u4").tofile(self.dir / "IB.buf")
+        for name, size, fmt in (("c=0-3 f=BC7_UNORM_SRGB t=1 d=2", 64, 99), ("c=0 f=BC7_UNORM_SRGB t=3 d=4", 8, 99),
+                                ("c=0-3 f=BC7_UNORM t=5 d=6", 128, 98)):
+            head = np.zeros(37, "<u4")
+            head[0], head[3], head[4], head[21], head[32] = 0x20534444, size, size, 0x30315844, fmt
+            head.tofile(self.dir / f"{name}.dds")
+        res = "".join(f"[Resource_Component0_{k}]\ntype = Buffer\nstride = {s}\n{x}filename = {k}.buf\n" for k, s, x in (
+            ("VB0", 16, ""), ("VB1", 8, ""), ("VB2", 4, "format = DXGI_FORMAT_R16_UINT\n"),
+            ("IB", 4, "format = DXGI_FORMAT_R32_UINT\n")))
+        body = """[Constants]
+global $required_efmi_version = 1.51
+global $lod_level = 0
+[TextureOverride_Component0]
+hash = 00000001
+CommandList\\EFMIv1\\Callback_Component_DrawCustom = ref CommandList_Draw_Component0
+run = CommandList\\EFMIv1\\OverrideComponent
+[CommandList_Draw_Component0]
+ib = ref Resource_Component0_IB
+if $lod_level == 0
+    vb0 = ref Resource_Component0_VB0
+    vb1 = ref Resource_Component0_VB1
+    vb2 = ref Resource_Component0_VB2
+endif
+TEX
+; Draw object "Dress":
+; Spatial identification allows to use different resources for each instance
+drawindexed = 300, 0, 0
+; Everything in this component is drawn with a single call
+if $lod_level == 1
+    drawindexed = 30, 0, 0
+else
+    drawindexed = 60, 300, 0
+endif
+[ResourceTexture0]
+filename = c=0 f=BC7_UNORM_SRGB t=3 d=4.dds
+[ResourceTexture1]
+filename = c=0-3 f=BC7_UNORM_SRGB t=1 d=2.dds
+[ResourceTexture2]
+filename = c=0-3 f=BC7_UNORM t=5 d=6.dds
+"""
+        bound = "".join(f"ps-t[FilterTexture{k}] = ref ResourceTexture{k}\n" for k in range(3))
+        r = analyze(self.ini(body.replace("TEX", bound) + res))
+        self.assertEqual((r.game.key, [(m.label, len(m.faces), m.active) for m in r.meshes]),
+                         ("ef", [("Dress", 100, True), ("", 20, True)]))
+        self.assertEqual({m.textures["Diffuse"].name[:5] for m in r.meshes}, {"c=0-3"})
+        r = analyze(self.ini(body.replace("TEX", "") + res))
+        self.assertEqual(r.meshes[0].textures["Diffuse"].name[:5], "c=0 f")
+
+    def test_eff_loader_is_explained(self):
+        r = analyze(self.ini("[Mod]\nformat=3\n[Mesh_A]\npath=meshes/A.effres\n"))
+        self.assertIn("EFF loader", " ".join(r.warnings))
+
+
 class Packs(Base):
     def outfit(self, name, offset):
         d = self.dir / name
