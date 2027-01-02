@@ -1,57 +1,51 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Decoding of the raw vertex/index buffers found in ZZZ mods.
+"""Decoding of the raw vertex/index buffers found in mods.
 
 A mod .ini stores only the *stride* of each buffer, not what the bytes mean.
-Position and Blend are fixed; Texcoord varies per mesh, so its layout comes from
-(1) the hash database, (2) the layouts the game is known to use for that stride,
-checked against the data so an unusual exporter's layout can still win.
+Position and Blend are mostly fixed; Texcoord varies per mesh, so its layout comes
+from (1) the hash database, (2) the layouts the game is known to use for that stride
+(games.py), checked against the data so an unusual exporter's layout can still win.
 """
 import numpy as np
 
 # token -> (semantic, numpy dtype, components, DXGI format)
 TOKENS = {
     "C4": ("COLOR", "u1", 4, "R8G8B8A8_UNORM"),
+    "C4S": ("COLOR", "i1", 4, "R8G8B8A8_SNORM"),
+    "C4H": ("COLOR", "<u2", 2, "R16G16_UNORM"),
     "C16": ("COLOR", "<f4", 4, "R32G32B32A32_FLOAT"),
     "T4": ("TEXCOORD", "<f2", 2, "R16G16_FLOAT"),
+    "T4U": ("TEXCOORD", "u1", 4, "R8G8B8A8_UNORM"),
     "T8": ("TEXCOORD", "<f4", 2, "R32G32_FLOAT"),
+    "P12": ("POSITION", "<f4", 3, "R32G32B32_FLOAT"),
+    "P8": ("POSITION", "<f2", 4, "R16G16B16A16_FLOAT"),
+    "N12": ("NORMAL", "<f4", 3, "R32G32B32_FLOAT"),
+    "N4": ("NORMAL", "i1", 4, "R8G8B8A8_SNORM"),
+    "N4U": ("NORMAL", "u1", 4, "R8G8B8A8_UNORM"),
+    "G16": ("TANGENT", "<f4", 4, "R32G32B32A32_FLOAT"),
+    "G4": ("TANGENT", "i1", 4, "R8G8B8A8_SNORM"),
+    "G4U": ("TANGENT", "u1", 4, "R8G8B8A8_UNORM"),
 }
-SIZE = {"C4": 4, "C16": 16, "T4": 4, "T8": 8}
-
-# First entry per stride: used by every matching vanilla mesh (see tools/build_db.py).
-# Others: layouts seen in mods from other/older exporters.
-TEXCOORD_LAYOUTS = {
-    4: ["T4"],
-    8: ["C4 T4"],
-    12: ["C4 T4 T4", "C4 T8"],
-    16: ["C4 T4 T8", "C4 T8 T4"],
-    20: ["C4 T4 T8 T4", "C4 T8 T4 T4", "C4 T8 T8"],
-    24: ["C4 T4 T8 T4 T4", "C4 T8 T4 T8"],
-    28: ["C4 T8 T8 T8"],
-    32: ["C4 T4 T8 T4 T4 T4 T4", "C16 T4 T8 T4"],
-    36: ["C4 T8 T8 T8 T8", "C16 T4 T8 T4 T4"],
-    44: ["C4 T8 T8 T8 T8 T8"],
-    52: ["C4 T8 T8 T8 T8 T8 T8"],
-}
+SIZE = {k: np.dtype(dt).itemsize * n for k, (_, dt, n, _) in TOKENS.items()}
+UV_TOKENS = ("C4", "C16", "T4", "T8")      # allowed in the manual override
+_SCALE = {"u1": 255.0, "i1": 127.0, "<u2": 65535.0}
 
 
 def layout_size(layout):
     return sum(SIZE[t] for t in layout.split())
 
 
-def decode_texcoord(raw, layout):
+def decode_fields(raw, layout):
     """raw: (n, stride) uint8 -> [(name, token, float32 array)]"""
-    out, off, uv = [], 0, 0
+    out, off, count = [], 0, {}
     for tok in layout.split():
         sem, dt, n, _ = TOKENS[tok]
         size = SIZE[tok]
         a = np.ascontiguousarray(raw[:, off:off + size]).view(dt).reshape(-1, n).astype(np.float32)
-        if tok == "C4":
-            a /= 255.0
-        name = sem
-        if sem == "TEXCOORD":
-            name += str(uv or "")
-            uv += 1
-        out.append((name, tok, a))
+        if dt in _SCALE:
+            a /= _SCALE[dt]
+        k = count[sem] = count.get(sem, -1) + 1
+        out.append((sem + str(k or ""), tok, a))
         off += size
     return out
 
@@ -74,35 +68,53 @@ def _roughness(a, tris):
         return float(min(1.0, np.abs(a[tris[:, 0]] - a[tris[:, 1]]).mean() / (2 * spread)))
 
 
+def _unit(a):
+    """Share of vectors with length 1."""
+    with np.errstate(all="ignore"):
+        length = np.linalg.norm(a[:, :3], axis=1)
+    return float(np.mean((np.abs(length - 1) < 0.06) | (length == 0))) if len(a) else 1.0
+
+
 def layout_score(raw, layout, tris=None):
-    fields = [(n, a) for n, t, a in decode_texcoord(raw, layout) if t != "C4"]
-    if not fields:
-        return 1.0
-    score = min(_plausible(a) for _, a in fields)
-    main = next((a for n, a in fields if n == "TEXCOORD"), None)
+    scores, main = [1.0], None
+    for name, tok, a in decode_fields(raw, layout):
+        if name.startswith("TEXCOORD"):
+            scores.append(_plausible(a))
+            main = a if main is None else main
+        elif tok in ("N12", "N4", "G16", "G4"):
+            scores.append(_unit(a))
+        elif tok in ("N4U", "G4U"):
+            scores.append(_unit(a * 2 - 1))
+    score = min(scores)
     if tris is not None and len(tris) and main is not None:
         score -= 0.5 * _roughness(main, tris)
     return score
 
 
-def generic_layout(stride):
-    rest = stride - 4
-    if rest < 0 or rest % 4:
-        return None
-    return " ".join(["C4"] + ["T4"] * (rest % 8 // 4) + ["T8"] * (rest // 8))
+def generic_layouts(stride):
+    out = []
+    for head in ("C4", ""):
+        rest = stride - 4 * bool(head)
+        if rest > 0 and rest % 4 == 0:
+            out.append([head] + ["T4"] * (rest // 4))
+            out.append([head] + ["T4"] * (rest % 8 // 4) + ["T8"] * (rest // 8))
+    return [" ".join(x).strip() for x in out if len(x) < 12]
 
 
-def guess_layout(raw, tris=None, known=None):
-    """Returns (layout, how). `known` is the layout from the hash database."""
+def guess_layout(raw, layouts, tris=None, known=None):
+    """Returns (layout, how). `layouts`: the game's {stride: [layout]} table,
+    `known`: the layout from the hash database."""
     stride = raw.shape[1]
-    cands = list(TEXCOORD_LAYOUTS.get(stride, []))
-    how = "vanilla layout for this stride"
+    cands = list(layouts.get(stride, []))
+    how = "usual layout for this stride"
     if known and layout_size(known) == stride:
         cands = [known] + [c for c in cands if c != known]
         how = "hash database"
     if not cands:
-        g = generic_layout(stride)
-        return (g, "generic guess, check the UVs") if g else (None, "unsupported stride")
+        cands = generic_layouts(stride)
+        if not cands:
+            return None, "unsupported stride"
+        how = "generic guess, check the UVs"
     scores = [layout_score(raw, c, tris) for c in cands]
     best = int(np.argmax(scores))
     # Trust the expected layout unless the data clearly contradicts it
@@ -111,21 +123,16 @@ def guess_layout(raw, tris=None, known=None):
     return cands[0], how
 
 
-# ------------------------------------------------------------------ position
-
-def decode_position(raw):
-    """First 40 bytes: float3 position, float3 normal, float4 tangent."""
-    f = np.ascontiguousarray(raw[:, :40]).view("<f4").reshape(-1, 10)
-    return f[:, :3].copy(), f[:, 3:6].copy(), f[:, 6:10].copy()
-
-
-def looks_like_position(raw):
-    if raw.shape[1] < 40 or not len(raw):
+def looks_like_position(raw, layouts):
+    """Has unit normals where one of the game's vertex layouts expects them."""
+    stride = raw.shape[1]
+    if not len(raw):
         return False
-    _, nrm, _ = decode_position(raw[:4096])
-    with np.errstate(all="ignore"):
-        length = np.linalg.norm(nrm, axis=1)
-    return bool(np.mean((np.abs(length - 1) < 0.05) | (length == 0)) > 0.8)
+    for layout in layouts.get(stride, ["P12 N12"] if stride >= 40 else []):
+        for name, tok, a in decode_fields(raw[:4096], layout):
+            if name == "NORMAL" and _unit(a * 2 - 1 if tok == "N4U" else a) > 0.8 and np.any(a):
+                return True
+    return False
 
 
 # --------------------------------------------------------------------- blend
@@ -171,10 +178,108 @@ def decode_blend(raw):
         w, i = got
         used = i[w > 0] if w.shape == i.shape else i
         with np.errstate(all="ignore"):
-            total = w.sum(axis=1)
-            good = np.isfinite(total) & (np.abs(total - 1) < 0.1) | (total == 0)
+            if raw.shape[1] == 32:  # some mods have weights that do not add up to 1
+                good = ((w > -0.01) & (w < 1.01)).all(axis=1)
+            else:
+                total = w.sum(axis=1)
+                good = (np.abs(total - 1) < 0.1) | (total == 0)
         if len(raw) and good.mean() > 0.8 and (not used.size or used.max() < 4096):
             return w, i, sems
+    return None
+
+
+# ----------------------------------------------------------- Wuthering Waves
+
+WW_TEXCOORD = ["T4", "C4H", "T4", "T4"]
+
+
+def ww_blend(raw, wide=None):
+    """n bone numbers, then n weights, one byte each. Bones above 255 do not fit;
+    WWMI Tools stores the real numbers in a second buffer (`wide`, 16 bit)."""
+    half = raw.shape[1] // 2
+    idx, w = raw[:, :half].astype(np.uint32), raw[:, half:half * 2].astype(np.float32) / 255.0
+    if wide is not None and wide.size == idx.size:
+        idx = wide.reshape(idx.shape).astype(np.uint32)
+    return w, idx
+
+
+def ww_shapekeys(offsets, ids, deltas, vertex_count):
+    """{shape key number: (vertex numbers, float3 deltas)}.
+    Keys come in batches: 128 list starts (the last one = the batch's total)."""
+    out, base = {}, 0
+    deltas = deltas[:len(deltas) // 6 * 6].reshape(-1, 6)[:, :3].astype(np.float32)
+    total = min(len(ids), len(deltas))
+    for batch, starts in enumerate(offsets[:len(offsets) // 128 * 128].reshape(-1, 128).astype(np.int64)):
+        if (np.diff(starts) < 0).any() or base + starts[-1] > total:
+            break
+        for k in np.flatnonzero(np.diff(starts)):
+            sel = slice(base + starts[k], base + starts[k + 1])
+            ok = ids[sel] < vertex_count
+            out[batch * 127 + int(k)] = ids[sel][ok].astype(np.int64), deltas[sel][ok]
+        base += starts[-1]
+    return out
+
+
+# ------------------------------------------------------------------ Endfield
+
+EF_VB1 = {
+    4: ["T4", "C4S"],
+    8: ["T8", "T4 C4S", "T4 T4"],
+    12: ["T8 C4S", "C4S T8", "T8 T4", "T4 T4 C4S"],
+    16: ["T8 T8", "T8 T4 C4S", "T8 C4 C4S", "T4 T4 T4 C4S"],
+    20: ["T8 T8 C4S", "T8 C4S T8", "C4S T8 T8"],
+    24: ["T8 T8 T8", "T8 T8 C4 C4S"],
+    28: ["T8 T8 T8 C4S", "C4S T8 T8 T8"],
+}
+EF_VB0 = {
+    24: ["P12 N12"], 28: ["P12 N12 G4"], 40: ["P12 N12 G16"],
+    20: ["P12 N4 G4"],
+}
+
+
+def ef_packed_normal(raw):
+    """10 bit octahedral normal; bit 30 is always set. None if it is not that."""
+    v = np.ascontiguousarray(raw).view("<u4").ravel()
+    if not len(v) or np.mean((v >> 30) & 1) < 0.99:
+        return None
+    x, y = ((((v >> s) & 0x3FF).astype(np.int32) + 512) % 1024 - 512 for s in (0, 10))
+    x, y = x / 511.0, y / 511.0
+    z = 1 - np.abs(x) - np.abs(y)
+    low = z < 0
+    x, y = (np.where(low, (1 - np.abs(y)) * np.sign(x), x), np.where(low, (1 - np.abs(x)) * np.sign(y), y))
+    out = np.stack([x, y, z], axis=1)
+    return (out / np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-8)).astype(np.float32)
+
+
+def ef_blend(raw):
+    """Formats differ per component: try each split of the stride into weights and
+    bone numbers, and take one whose weights add up to 1."""
+    stride, best = raw.shape[1], None
+    for wt, scale in (("<u2", 65535.0), ("u1", 255.0), ("<f4", 1.0)):
+        for it in ("<u2", "u1", "<u4"):
+            for n in (4, 3, 2, 1):
+                ws, size = np.dtype(wt).itemsize * n, np.dtype(it).itemsize
+                rest = stride - ws
+                if rest < n * size or rest > 4 * size:
+                    continue
+                for weights_first in (True, False):
+                    w0, i0 = (0, ws) if weights_first else (stride - ws, 0)
+                    w = np.ascontiguousarray(raw[:, w0:w0 + ws]).view(wt).reshape(-1, n) / scale
+                    i = np.ascontiguousarray(raw[:, i0:i0 + n * size]).view(it).reshape(-1, n)
+                    with np.errstate(all="ignore"):
+                        good = np.mean(np.abs(w.sum(axis=1) - 1) < 0.02) if len(w) else 0
+                    live = i[w > 0]
+                    if good < 0.95 or (live.size and live.max() >= 1024):
+                        continue
+                    # all else equal the split that uses every byte is the real one
+                    score = (round(float(good), 2), n * size + ws, n)
+                    if best is None or score > best[0]:
+                        best = score, w.astype(np.float32), i.astype(np.uint32)
+    if best:
+        return best[1:]
+    if stride in (1, 2, 4):  # one bone per vertex, no weights
+        i = np.ascontiguousarray(raw[:, :min(stride, 2)]).view("u1" if stride != 2 else "<u2").reshape(len(raw), -1)[:, :1]
+        return np.ones(i.shape, np.float32), i.astype(np.uint32)
     return None
 
 

@@ -111,7 +111,8 @@ class Mods(Base):
         (m,) = r.meshes
         self.assertEqual((m.part, m.from_db, len(m.faces), m.group_count, m.active), ("BodyA", False, n // 3, 4, True))
         self.assertEqual([t for _, t, _ in m.texcoord], "C4 T4 T8 T4".split())
-        self.assertEqual(r.warnings, [])
+        self.assertEqual([w[:12] for w in r.warnings], ["Unknown game"])
+        self.assertEqual(r.game.key, "zzz")
 
     def test_known_hash_names_and_removed_part(self):
         stride, n = write(self.dir, "Body")

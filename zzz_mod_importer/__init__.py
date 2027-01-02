@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Blender add-on: open finished Zenless Zone Zero (3DMigoto / ZZMI) mods."""
+"""Blender add-on: open finished 3DMigoto / XXMI mods."""
 bl_info = {
-    "name": "ZZZ Mod Importer (3DMigoto / ZZMI)",
+    "name": "3DMigoto Mod Importer (ZZZ, Genshin, HSR, HI3, WuWa, Endfield)",
     "author": "ferdidisanti",
     "version": (0, 1, 0),
     "blender": (4, 2, 0),
-    "location": "File > Import > ZZZ Mod (.ini)",
-    "description": "Turns a finished Zenless Zone Zero mod back into editable meshes",
+    "location": "File > Import > 3DMigoto Mod (.ini, .zip)",
+    "description": "Turns a finished game mod back into editable meshes",
     "category": "Import-Export",
 }
 

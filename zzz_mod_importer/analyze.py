@@ -10,6 +10,7 @@ import numpy as np
 
 from . import buffers as B
 from . import ini as I
+from .games import GAMES
 
 TEX_TYPES = ("Diffuse", "NormalMap", "LightMap", "MaterialMap", "GlowMap", "WengineFx")
 _SLOTS = {"ps-t3": "Diffuse", "ps-t4": "NormalMap", "ps-t5": "LightMap", "ps-t6": "MaterialMap"}
@@ -31,15 +32,19 @@ class MeshData:
     indices: np.ndarray | None
     group_count: int
     texcoord: list               # [(name, token, array)]
-    layout: list                 # XXMI "3DMigoto:VBLayout"
+    layout: list                 # XXMI "3DMigoto:VBLayout" (empty for WWMI/EFMI)
     stride: int
     textures: dict               # type -> Path
     from_db: bool
+    shapekeys: dict = field(default_factory=dict)  # number -> (vertices, deltas)
 
 
 @dataclass
 class Result:
     character: str
+    game: object = None                               # games.Game
+    hashes: set = field(default_factory=set)          # game meshes it replaces
+    children: list = field(default_factory=list)      # inis imported through this one
     meshes: list = field(default_factory=list)
     placeholders: list = field(default_factory=list)  # [(part, component, layout, stride)]
     notes: list = field(default_factory=list)         # human readable log
@@ -56,6 +61,8 @@ class Group:
 
 
 class HashDB:
+    _shared = None
+
     def __init__(self, path=None):
         path = path or Path(__file__).with_name("hashdb.json")
         data = json.loads(Path(path).read_text("utf-8"))
@@ -68,16 +75,18 @@ class HashDB:
             for h in c["ib"]:
                 self.by_ib.setdefault(h, []).append(c)
 
-    def vote(self, hashes):
+    @classmethod
+    def shared(cls):
+        cls._shared = cls._shared or cls()
+        return cls._shared
+
+    def vote(self, hashes, key="char", game=None):
         votes = Counter()
         for h in hashes:
-            for ch in {c["char"] for c in self.by_vb.get(h, []) + self.by_ib.get(h, [])}:
-                votes[ch] += 1
+            for v in {c[key] for c in self.by_vb.get(h, []) + self.by_ib.get(h, [])
+                      if game in (None, c["game"])}:
+                votes[v] += 1
         return votes
-
-    @staticmethod
-    def pick(cands, votes):
-        return max(cands, key=lambda c: votes[c["char"]], default=None)
 
 
 def _strip(name):
@@ -90,25 +99,47 @@ def _hash(sec):
 
 
 def _tex_type(name):
-    low = name.lower()
+    low = name.lower().replace("metalmap", "materialmap")
     return next((t for t in TEX_TYPES if t.lower() in low), None)
 
 
 class Analyzer:
-    def __init__(self, ini_path, all_variants=True, layout_override="", db=None):
+    def __init__(self, ini_path, all_variants=True, layout_override="", game="", db=None):
         self.ini = I.IniFile(ini_path)
         self.all = all_variants
         self.override = " ".join(layout_override.upper().split())
-        if self.override and any(t not in B.TOKENS for t in self.override.split()):
+        if self.override and any(t not in B.UV_TOKENS for t in self.override.split()):
             raise ValueError("UV layout override may only use C4, C16, T4 and T8")
-        self.db = db or HashDB()
+        self.db = db or HashDB.shared()
         self.cache = {}
         self.layouts = {}
-        self.overrides = [s for s in self.ini.sections
-                          if s.name.lower().startswith("textureoverride")]
-        self.votes = self.db.vote({_hash(s) for s in self.overrides})
-        name = self.votes.most_common(1)[0][0] if self.votes else self.ini.path.stem
-        self.res = Result(name)
+        self.overrides = [s for s in self.ini.sections if I.is_override(s)]
+        hashes = {_hash(s) for s in self.overrides}
+        self.res = Result("")
+        self.game = GAMES[game] if game else self._detect(hashes)
+        self.votes = self.db.vote(hashes, game=self.game.key)
+        self.res.game = self.game
+        self.res.children = list(self.ini.children.values())
+        self.res.character = self.votes.most_common(1)[0][0] if self.votes else self.ini.path.stem
+
+    def _detect(self, hashes):
+        votes = self.db.vote(hashes, "game")
+        if votes:
+            return GAMES[votes.most_common(1)[0][0]]
+        for marker, _ in self.ini.markers.most_common():
+            return next(g for g in GAMES.values() if g.marker == marker)
+        # unknown hashes, nothing written down: the bone buffer's slot tells games apart
+        slots = {k for s in self.overrides for _, k, v, _ in I.walk(s.body) if "blend" in v.lower()}
+        guess = "zzz" if "vb2" in slots else "gi"
+        if any(re.match(r"(?i)(pre )?(ib|vb\d)$", k) for s in self.overrides for _, k, _, _ in I.walk(s.body)):
+            also = " (Honkai Impact 3rd works the same)" if guess == "gi" else ""
+            self.warn(f"Unknown game, assumed {GAMES[guess].label}{also}. "
+                      "If it looks wrong, choose the game in the import options")
+        return GAMES[guess]
+
+    def _pick(self, table, h):
+        cands = [c for c in table.get(h, []) if c["game"] == self.game.key]
+        return max(cands, key=lambda c: self.votes[c["char"]], default=None)
 
     def warn(self, msg):
         if msg not in self.res.warnings:
@@ -124,9 +155,16 @@ class Analyzer:
         seen = {}
         for n, combo in enumerate(combos):
             variables = {**defaults, **combo}
+            if self.game.family != "xxmi":
+                variables = I.run_present(self.ini, variables)
             groups, draws = self._execute(variables)
             variant = "" if n == 0 else ", ".join(
                 f"{k.rsplit(chr(92), 1)[-1]}={v:g}" for k, v in combo.items() if v != defaults[k])
+            if self.ini.children:  # merged mod: the folder names say more than numbers
+                names = {self.ini.children[d.section.ns].parent.name for d in draws
+                         if d.section.ns in self.ini.children}
+                if len(names) == 1:
+                    variant = names.pop() if variant else ""
             for d in draws:
                 self._mesh(d, groups, n == 0, variant, seen)
         self._placeholders()
@@ -137,8 +175,10 @@ class Analyzer:
     def _execute(self, variables):
         groups, draws = {}, []
         for sec in self.overrides:
+            if self.game.family == "efmi" and re.search(r"(?i)_lod\d+$", sec.name):
+                continue  # the same model again, for when it is far away
             vbs, sec_draws, last = [], [], None
-            for draw_type in (1.0, 2.0):  # 1 = skinning pass, 2 = visible draw
+            for draw_type in (1.0, 2.0, 4.0):  # 1 = skinning pass, 2/4 = visible draw
                 m = I.Machine(self.ini, {**variables, "draw_type": draw_type}, self.all)
                 m.run(sec)
                 vbs += [v for v in m.vbs.values() if v not in vbs]
@@ -150,7 +190,7 @@ class Analyzer:
             if sec_draws:
                 draws += sec_draws
             elif vbs:
-                comp = self.db.pick(self.db.by_vb.get(_hash(sec), []), self.votes)
+                comp = self._pick(self.db.by_vb, _hash(sec))
                 key = (comp["char"] + comp["name"]) if comp else _strip(sec.name)
                 # sections of one component may be only partly known to the DB
                 named = _strip(sec.name).lower()
@@ -191,8 +231,8 @@ class Analyzer:
                 continue
             low = res.name.lower()
             if "position" in low or ("blend" not in low and "texcoord" not in low
-                                     and B.looks_like_position(raw)):
-                role = "position" if raw.shape[1] >= 40 else None
+                                     and B.looks_like_position(raw, self.game.vertex)):
+                role = "position" if raw.shape[1] >= 24 else None
             elif "blend" in low or ("texcoord" not in low and B.decode_blend(raw)):
                 role = "blend"
             else:
@@ -229,8 +269,13 @@ class Analyzer:
     # --------------------------------------------------------------- meshes
 
     def _identify(self, draw):
+        if self.game.family != "xxmi":
+            m = re.search(r"(?i)component[ _]?(\d+)", draw.section.name) or \
+                re.search(r"(?i)component[ _]?(\d+)", draw.label)
+            name = f"Component {m.group(1)}" if m else _strip(draw.section.name)
+            return self._pick(self.db.by_vb, _hash(draw.section)), name, name
         h = _hash(draw.section)
-        comp = self.db.pick(self.db.by_ib.get(h, []), self.votes)
+        comp = self._pick(self.db.by_ib, h)
         base = _strip(draw.section.name)
         if comp:
             first = draw.section.get("match_first_index")
@@ -239,7 +284,7 @@ class Analyzer:
             cls = next((c for c, f in parts if f == first), None)
             if cls is None:
                 # index offsets shift between game versions: go by letter, then order
-                cls = next((c for c, _ in parts if base.lower().endswith(c.lower())), parts[0][0])
+                cls = next((c for c, _ in parts if c and base.lower().endswith(c.lower())), parts[0][0])
             return comp, comp["char"] + comp["name"], comp["char"] + comp["name"] + cls
         return None, re.sub(r"[A-Z]$", "", base), base
 
@@ -260,18 +305,17 @@ class Analyzer:
         if not len(faces):
             return
         comp, comp_name, part = self._identify(draw)
-        group, roles = self._find_group(draw, groups, comp, int(faces.max()))
-        if "position" not in roles:
+        read = {"xxmi": self._read_xxmi, "wwmi": self._read_wwmi, "efmi": self._read_efmi}[self.game.family]
+        source = read(draw, groups, comp, comp_name, part, int(faces.max()))
+        if source is None:
             self.warn(f"[{draw.section.name}] has an index buffer but no position buffer")
             return
-        key = (path, draw.start, draw.count, draw.base,
-               tuple(sorted((r, v[0].ns, v[0].name.lower()) for r, v in roles.items())))
+        n, buffers, decode = source
+        key = (path, draw.start, draw.count, draw.base, buffers)
         active = default and draw.active
         if key in seen:
             seen[key].active |= active
             return
-        pos_raw = roles["position"][1]
-        n = min(len(v[1]) for v in roles.values())
         bad = ((faces >= n) | (faces < 0)).any(axis=1)
         if bad.any():
             self.warn(f"{part}: dropped {int(bad.sum())} triangles that point past the vertex buffer")
@@ -280,71 +324,213 @@ class Analyzer:
                 return
         used, inv = np.unique(faces, return_inverse=True)
         faces = inv.reshape(-1, 3)
-        pos, nrm, _ = B.decode_position(pos_raw[used])
-
-        layout = [("POSITION", 0, "R32G32B32_FLOAT", 12), ("NORMAL", 0, "R32G32B32_FLOAT", 12),
-                  ("TANGENT", 0, "R32G32B32A32_FLOAT", 16)]
-        weights = indices = None
-        groups_n = 0
-        if "blend" in roles:
-            decoded = B.decode_blend(roles["blend"][1])
-            if decoded:
-                w, i, sems = decoded
-                live = i[w > 0]
-                groups_n = int(live.max()) + 1 if live.size else 0
-                weights, indices = w[used], i[used]
-                layout += [(s, 0, f, size) for s, f, size in sems]
-            else:
-                self.warn(f"{comp_name}: blend buffer has an unknown format, no weights imported")
-
-        tex_raw = roles["texcoord"][1] if "texcoord" in roles else (
-            pos_raw[:, 40:] if pos_raw.shape[1] > 40 else None)
-        texcoord = []
-        if tex_raw is not None:
-            info = (comp or (group.comp if group else None) or {})
-            chosen = self._layout(comp_name, tex_raw, used, faces, info.get("layout"))
-            if chosen:
-                texcoord = B.decode_texcoord(tex_raw[used], chosen)
-                uv = 0
-                for tok in chosen.split():
-                    sem, _, _, fmt = B.TOKENS[tok]
-                    layout.append((sem, uv if sem == "TEXCOORD" else 0, fmt, B.SIZE[tok]))
-                    uv += sem == "TEXCOORD"
-        else:
-            self.warn(f"{comp_name}: no texcoord buffer, so no UVs")
-
-        off, vb = 0, []
-        for sem, i_, fmt, size in layout:
-            vb.append({"SemanticName": sem, "SemanticIndex": i_, "Format": fmt, "InputSlot": 0,
-                       "AlignedByteOffset": off, "InputSlotClass": "per-vertex",
-                       "InstanceDataStepRate": 0})
-            off += size
         label = re.sub(r"\s*\(\d+\)\s*$", "", draw.label).strip()
-        m = MeshData(part, comp_name, label, draw.condition, variant, active, pos, nrm, faces,
-                     weights, indices, groups_n, texcoord, vb, off,
-                     self._textures(draw, part), comp is not None)
+        label = re.sub(r'(?i)^draw (object )?"?|"?:?$', "", label) if self.game.family != "xxmi" else label
+        try:
+            decoded = {"layout": [], "stride": 0, **decode(used, faces)}
+        except ValueError as e:
+            self.warn(str(e))
+            return
+        m = MeshData(part=part, component=comp_name, label=label, condition=draw.condition, variant=variant,
+                     active=active, faces=faces, textures=self._textures(draw, part), from_db=comp is not None,
+                     **decoded)
+        self.res.hashes.add(_hash(draw.section))
         seen[key] = m
         self.res.meshes.append(m)
 
-    def _layout(self, name, raw, used, faces, known):
-        key = (name, raw.shape[1])
+    @staticmethod
+    def _semantics(tokens, blend=()):
+        """The vertex description XXMI Tools keeps on each object."""
+        out, count, off = [], Counter(), 0
+        fields = [B.TOKENS[t][0::3] + (B.SIZE[t],) for t in tokens]
+        at = next((i for i, f in enumerate(fields) if f[0] in ("COLOR", "TEXCOORD")), len(fields))
+        if fields and blend:
+            fields[at:at] = blend
+        for sem, fmt, size in fields:
+            out.append({"SemanticName": sem, "SemanticIndex": count[sem], "Format": fmt, "InputSlot": 0,
+                        "AlignedByteOffset": off, "InputSlotClass": "per-vertex",
+                        "InstanceDataStepRate": 0})
+            count[sem] += 1
+            off += size
+        return {"layout": out, "stride": off}
+
+    @staticmethod
+    def _bones(w, i, used):
+        live = i[w > 0]
+        return {"weights": w[used], "indices": i[used], "group_count": int(live.max()) + 1 if live.size else 0}
+
+    def _read_xxmi(self, draw, groups, comp, comp_name, part, max_index):
+        group, roles = self._find_group(draw, groups, comp, max_index)
+        if "position" not in roles:
+            return None
+        key = tuple(sorted((r, v[0].ns, v[0].name.lower()) for r, v in roles.items()))
+
+        def decode(used, faces):
+            info = comp or (group.comp if group else None) or {}
+            pos_raw = roles["position"][1]
+            out, sems = {"weights": None, "indices": None, "group_count": 0}, ()
+            if "blend" in roles:
+                decoded = B.decode_blend(roles["blend"][1])
+                if decoded:
+                    out = self._bones(*decoded[:2], used)
+                    sems = decoded[2]
+                else:
+                    self.warn(f"{comp_name}: blend buffer has an unknown format, no weights imported")
+            if "blend" in roles or "texcoord" in roles:
+                head = "P12 N12 G16"
+                if pos_raw.shape[1] == 44:
+                    head += " C4"  # HI3 part 2 keeps the colour here
+                known = info.get("layout")
+            else:  # everything may be in one buffer (weapons)
+                head = self._layout(comp_name, pos_raw, used, faces, info.get("static"), self.game.vertex)
+                known = None
+            tokens = (head or "P12 N12 G16").split()
+            size = sum(B.SIZE[t] for t in tokens)
+            if pos_raw.shape[1] < size:
+                raise ValueError(f"{comp_name}: unknown position buffer format (stride {pos_raw.shape[1]})")
+            fields = B.decode_fields(pos_raw[used], " ".join(tokens))
+            tex_raw = roles["texcoord"][1] if "texcoord" in roles else (
+                pos_raw[:, size:] if pos_raw.shape[1] > size else None)
+            if tex_raw is not None:
+                chosen = self._layout(comp_name, tex_raw, used, faces, known, self.game.texcoord)
+                if chosen:
+                    fields += B.decode_fields(tex_raw[used], chosen)
+                    tokens += chosen.split()
+            elif not any(t.startswith("T") for t in tokens):
+                self.warn(f"{comp_name}: no texcoord buffer, so no UVs")
+            nrm = next(a for name, _, a in fields if name == "NORMAL")[:, :3]
+            if "N4U" in tokens:
+                nrm = nrm * 2 - 1
+            return {**out, "positions": fields[0][2][:, :3], "normals": nrm,
+                    "texcoord": [f for f in fields if f[0].startswith(("COLOR", "TEXCOORD"))],
+                    **self._semantics(tokens, sems)}
+
+        return min(len(v[1]) for v in roles.values()), key, decode
+
+    # ------------------------------------------- Wuthering Waves and Endfield
+
+    def _slot(self, draw, slot, *names):
+        """The buffer bound to a slot, or by name when a shader fills the slot."""
+        res = draw.vbs.get(slot)
+        if res is None or self._load(res) is None:
+            res = next((x for x in (self.ini.find(n, draw.ib.ns) for n in names) if x), None)
+        raw = self._load(res) if res else None
+        return res, raw
+
+    def _file(self, name, ns, dtype):
+        res = self.ini.find(name, ns)
+        try:
+            path = self.ini.resource_path(res) if res else None
+        except ValueError:
+            return None
+        if path is None or not path.is_file():
+            return None
+        if path not in self.cache:
+            data = np.fromfile(path, np.uint8)
+            self.cache[path] = data[:len(data) // np.dtype(dtype).itemsize * np.dtype(dtype).itemsize].view(dtype)
+        return self.cache[path]
+
+    def _read_wwmi(self, draw, groups, comp, comp_name, part, max_index):
+        slots = {k: self._slot(draw, f"vb{i}", f"Resource{k}Buffer")
+                 for i, k in enumerate(("Position", "Vector", "Texcoord", "Color", "Blend"))}
+        slots = {k: v for k, v in slots.items() if v[1] is not None}
+        if "Position" not in slots or slots["Position"][1].shape[1] != 12:
+            # not made with WWMI Tools
+            return self._read_xxmi(draw, groups, comp, comp_name, part, max_index)
+        n = min(len(raw) for _, raw in slots.values())
+        key = tuple((k, r.ns, r.name.lower()) for k, (r, _) in slots.items())
+        ns = draw.ib.ns
+
+        def decode(used, faces):
+            raw = {k: v[used] for k, (_, v) in slots.items()}
+            pos = B.decode_fields(raw["Position"], "P12")[0][2]
+            out = {"positions": pos, "normals": None, "texcoord": [],
+                   "weights": None, "indices": None, "group_count": 0}
+            if "Vector" in raw and raw["Vector"].shape[1] >= 8:
+                out["normals"] = B.decode_fields(raw["Vector"], "G4 N4")[1][2][:, :3]
+            if "Color" in raw and raw["Color"].shape[1] == 4:
+                out["texcoord"] += B.decode_fields(raw["Color"], "C4")
+            if "Texcoord" in raw:
+                got = B.decode_fields(raw["Texcoord"], " ".join(B.WW_TEXCOORD[:raw["Texcoord"].shape[1] // 4]))
+                out["texcoord"] += [("COLOR1" if name == "COLOR" else name, t, a) for name, t, a in got]
+            else:
+                self.warn(f"{comp_name}: no texcoord buffer, so no UVs")
+            if "Blend" in slots:
+                w, i = B.ww_blend(slots["Blend"][1], self._file("ResourceBlendRemapVertexVGBuffer", ns, "<u2"))
+                out.update(self._bones(w, i, used))
+            keys = [self._file(f"ResourceShapeKey{x}Buffer", ns, t)
+                    for x, t in (("Offset", "<u4"), ("VertexId", "<u4"), ("VertexOffset", "<f2"))]
+            if all(k is not None and len(k) for k in keys):
+                back = np.full(n, -1)
+                back[used] = np.arange(len(used))
+                out["shapekeys"] = {}
+                for k, (ids, delta) in B.ww_shapekeys(*keys, n).items():
+                    at = back[ids]
+                    if (at >= 0).any():
+                        out["shapekeys"][k] = at[at >= 0], delta[at >= 0]
+            return out
+
+        return n, key, decode
+
+    def _read_efmi(self, draw, groups, comp, comp_name, part, max_index):
+        number = comp_name.rsplit(" ", 1)[-1]
+        slots = [self._slot(draw, f"vb{i}", f"Resource_Component{number}_VB{i}") for i in range(3)]
+        if slots[0][1] is None or slots[0][1].shape[1] < 12:
+            return None
+        n = min(len(raw) for _, raw in slots if raw is not None)
+        key = tuple((r.ns, r.name.lower()) for r, raw in slots if raw is not None)
+
+        def decode(used, faces):
+            vb0, vb1, vb2 = (raw for _, raw in slots)
+            stride = vb0.shape[1]
+            out = {"normals": None, "texcoord": [], "weights": None, "indices": None, "group_count": 0}
+            packed = B.ef_packed_normal(vb0[used, 12:16]) if stride >= 16 else None
+            if packed is not None:
+                out["normals"] = packed
+                fields = B.decode_fields(vb0[used], "P12")
+            else:
+                head = B.guess_layout(vb0[used], B.EF_VB0)[0] if stride in B.EF_VB0 else "P12"
+                fields = B.decode_fields(vb0[used], head)
+                out["normals"] = next((a[:, :3] for name, _, a in fields if name == "NORMAL"), None)
+            out["positions"] = fields[0][2]
+            if out["normals"] is None:
+                self.warn(f"{comp_name}: unknown normal format, Blender will calculate the shading")
+            if vb1 is not None:
+                chosen = self._layout(comp_name, vb1, used, faces, None, B.EF_VB1)
+                if chosen:
+                    out["texcoord"] = B.decode_fields(vb1[used], chosen)
+            if vb2 is not None:
+                bones = B.ef_blend(vb2)
+                if bones:
+                    out.update(self._bones(*bones, used))
+                else:
+                    self.warn(f"{comp_name}: bone buffer has an unknown format, no weights imported")
+            return out
+
+        return n, key, decode
+
+    def _layout(self, name, raw, used, faces, known, table):
+        key = (name, raw.shape[1], id(table))
         if key not in self.layouts:
             if self.override and B.layout_size(self.override) == raw.shape[1]:
                 got = self.override, "manual override"
             else:
-                got = B.guess_layout(raw[used], faces[:: max(1, len(faces) // 5000)], known)
+                got = B.guess_layout(raw[used], table, faces[:: max(1, len(faces) // 5000)], known)
             self.layouts[key] = got[0]
-            self.res.notes.append(f"{name}: UV stride {raw.shape[1]} -> {got[0]} ({got[1]})")
+            self.res.notes.append(f"{name}: stride {raw.shape[1]} -> {got[0]} ({got[1]})")
             if got[0] is None:
-                self.warn(f"{name}: cannot decode a texcoord stride of {raw.shape[1]}")
+                self.warn(f"{name}: cannot decode a vertex stride of {raw.shape[1]}")
         return self.layouts[key]
 
     # ------------------------------------------------------------- textures
 
     def _textures(self, draw, part):
+        if self.game.family != "xxmi":
+            return self._shared_textures(part)
         out = {}
+        slots = _SLOTS if self.game.key == "zzz" else {}
         for slot, res in draw.textures.items():
-            kind = _tex_type(slot) or _tex_type(res.name) or _SLOTS.get(slot)
+            kind = _tex_type(slot) or _tex_type(res.name) or slots.get(slot)
             if kind:
                 out.setdefault(kind, res)
         for kind, res in self._hash_textures().get(part, {}).items():
@@ -366,13 +552,37 @@ class Analyzer:
                 paths[kind] = p
         return paths
 
+    def _shared_textures(self, part):
+        """WWMI/EFMI Tools name textures after the components that use them
+        ("Components-0-3 t=fde0f298.dds"), not after what they show. The base
+        colour is stored as sRGB, in the largest image used by the fewest parts."""
+        if not hasattr(self, "_st"):
+            self._st = []
+            for (_, name), res in self.ini.lookup.items():
+                if not name.startswith("resource") or not res.get("filename"):
+                    continue
+                try:
+                    p = self.ini.resource_path(res)
+                except ValueError as e:
+                    self.warn(str(e))
+                    continue
+                m = re.match(r"(?i)components?-([\d-]+)", p.name)
+                if m and p.is_file():
+                    w, h, srgb = dds_info(p)
+                    if srgb:
+                        users = {int(x) for x in m.group(1).split("-") if x}
+                        self._st.append(((len(users), -w * h, p.name), users, p))
+        number = part.rsplit(" ", 1)[-1]
+        hits = [(rank, p) for rank, users, p in self._st if number.isdigit() and int(number) in users]
+        return {"Diffuse": min(hits)[1]} if hits else {}
+
     def _hash_textures(self):
         """Mods that replace textures by texture hash: `this = ResourceX`."""
         if not hasattr(self, "_ht"):
             self._ht = {}
             defaults = I.default_variables(self.ini)
             for sec in self.overrides:
-                hit = self.db.textures.get(_hash(sec))
+                hit = self.db.textures.get(f"{self.game.key}:{_hash(sec)}")
                 if not hit:
                     continue
                 m = I.Machine(self.ini, defaults, False)
@@ -391,6 +601,8 @@ class Analyzer:
         for m in self.res.meshes:
             done.setdefault(m.component, m)
         for c in self.db.components:
+            if c["game"] != self.game.key or self.game.family != "xxmi":
+                continue
             full = c["char"] + c["name"]
             if full in done and done[full].from_db:
                 for cls, _ in c["parts"]:
@@ -410,5 +622,16 @@ class Analyzer:
             self.warn("No mesh found: this ini never binds both an index and a position buffer.")
 
 
-def analyze(ini_path, all_variants=True, layout_override="", db=None):
-    return Analyzer(ini_path, all_variants, layout_override, db).run()
+def dds_info(path):
+    """(width, height, is_srgb)"""
+    with open(path, "rb") as f:
+        head = f.read(148)
+    if len(head) < 148 or head[:4] != b"DDS ":
+        return 0, 0, path.suffix.lower() in (".png", ".jpg", ".jpeg")
+    h, w = np.frombuffer(head, "<u4", 2, 12)
+    fmt = int(np.frombuffer(head, "<u4", 1, 128)[0]) if head[84:88] == b"DX10" else 0
+    return int(w), int(h), fmt in (29, 72, 75, 78, 91, 93, 99)
+
+
+def analyze(ini_path, all_variants=True, layout_override="", game="", db=None):
+    return Analyzer(ini_path, all_variants, layout_override, game, db).run()
