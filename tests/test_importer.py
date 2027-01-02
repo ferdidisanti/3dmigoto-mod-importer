@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """python -m unittest discover tests     (Blender tests run if bpy is importable)"""
+import base64
 import struct
 import sys
 import tempfile
@@ -566,11 +567,96 @@ run = CommandList\Pack\B\None
         self.assertFalse(list(Path(self.tmp.name).rglob("evil.ini")))
         with self.assertRaisesRegex(ValueError, "no mod .ini"):
             Z.find_inis(self.zip({"readme.txt": "x"}))
-        with self.assertRaisesRegex(ValueError, "Unpack it first"):
-            Z.find_inis("mod.rar")
         (Path(self.tmp.name) / "b.zip").write_bytes(b"nope")
         with self.assertRaisesRegex(ValueError, "damaged"):
             Z.find_inis(Path(self.tmp.name) / "b.zip")
+
+
+# Mod/{mod.ini, a.buf, empty.ib, run.exe}, and the same with a password
+SEVEN = (
+    "N3q8ryccAATQi0g8pwAAAAAAAAAiAAAAAAAAAG0Ky7XgACYAHl0AMJiIqgI+lM8n5ULCYpjCq9Fr73AFoOdAdgmSEHEQAAAAgTMH"
+    "rg/QaX28nz9HQQWHhqNBlzuuadIfOBXb13R9i8DNslf7SLGwkMF0JIkl4AnTSRsq5CyqQe4PqcFwfSqpfsu8G8JraJtwUYQDVeio"
+    "3DJp4ieTE4sraxuEDERBPCXsc6CNnNK+EOa8sPcrFUzS2yom6lJgrH5XzodoyNlcwBcGJgEJgIEABwsBAAEjAwEBBV0AEAAADIDC"
+    "CgEkWO5pAAA=")
+LOCKED = (
+    "N3q8ryccAASEB0f94AAAAAAAAAA+AAAAAAAAAFNlihDYRLjgj8VhKaY4unGKJCVwbknwGFDvN3ZaLT73O4UG4onn2Lsl++RJTlZQ"
+    "O2dd7/OyWKTJVbbhqBXEC7uwfhVzM+nseygYsEkc8j5mZVCR2ShfabrX0ZD2zmFdK0RqwlPbmSHGuk9d+hfRpJlJXhJspkm7G8zG"
+    "DfMtYoWfoJnjOcR55SeZ6WblS92mS50pO+rrhyFFVFjWCFull7zfJz7IhDgiO+Vhz9f+D500JzWWeVdwLsK1CfGRJoSrEBwrtVhv"
+    "PIiOOkbpxS08lXHqizJvJZNkq6XTHN6lG3mnK8il2BcGMAEJgLAABwsBAAIkBvEHARJTD335/NQjKyVhxtWHL/80BpsjAwEBBV0A"
+    "EAAAAQAMgKmBAgoBoMIL9AAA")
+
+
+def stored_rar(files):
+    """A RAR 5 archive without compression."""
+    def vint(n):
+        out = b""
+        while n > 127:
+            out, n = out + bytes([n & 127 | 128]), n >> 7
+        return out + bytes([n])
+
+    def block(body):
+        body = vint(len(body)) + body
+        return struct.pack("<I", zlib.crc32(body)) + body
+
+    out = b"Rar!\x1a\7\1\0" + block(b"\1\0\0")
+    for name, data in files.items():
+        name = name.encode()
+        out += block(b"\2\2" + vint(len(data)) + b"\4" + vint(len(data)) + vint(0o100644) + struct.pack("<I", zlib.crc32(data))
+                     + b"\0\1" + vint(len(name)) + name) + data
+    return out + block(b"\5\0\0")
+
+
+class Archives(Base):
+    FILES = {"Mod/mod.ini": b"[TextureOverrideX]\n", "Mod/a.buf": b"abc" * 6, "Mod/empty.ib": b""}
+
+    def check(self, path):
+        inis = Z.find_inis(path)
+        self.assertEqual([p.name for p in inis], ["mod.ini"])
+        root = inis[0].parent.parent
+        self.assertEqual({p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file()},
+                         self.FILES)
+        self.assertEqual(Z.find_inis(path), inis)  # not unpacked twice
+        self.assertEqual(list(self.dir.glob("*.part")), [])
+
+    def save(self, name, data):
+        (self.dir / name).write_bytes(data)
+        return self.dir / name
+
+    def test_7z(self):
+        data = base64.b64decode(SEVEN)
+        self.check(self.save("mod.7z", data))
+        self.check(self.save("wrong name.zip", data))
+        with self.assertRaisesRegex(ValueError, "password"):
+            Z.find_inis(self.save("p.7z", base64.b64decode(LOCKED)))
+        for n in range(0, len(data), 7):
+            with self.assertRaisesRegex(ValueError, "damaged"):
+                Z.find_inis(self.save("cut.7z", data[:n]))
+
+    def test_rar(self):
+        tools = [t for t in Z._tools() if t[0] != "tar" or "bsdtar" in Z._output([t[1], "--version"])[0]]
+        if not tools:
+            self.skipTest("no RAR unpacker here")
+        self.check(self.save("mod.rar", stored_rar({**self.FILES, "Mod/run.exe": b"MZ"})))
+        real = Z._tools
+        self.addCleanup(setattr, Z, "_tools", real)
+        for n, tool in enumerate(tools):
+            with self.subTest(tool=tool):
+                Z._tools = lambda: [tool]
+                self.check(self.save(f"t{n}.rar", stored_rar({**self.FILES, "Mod/run.exe": b"MZ"})))
+                with self.assertRaises(ValueError):
+                    Z.find_inis(self.save(f"evil{n}.rar", stored_rar({"../evil.ini": b"x"})))
+                for size in range(8, len(stored_rar(self.FILES)) - 6, 5):
+                    with self.assertRaisesRegex(ValueError, "damaged"):
+                        Z.find_inis(self.save("cut.rar", stored_rar(self.FILES)[:size]))
+        self.assertFalse(list(Path(self.tmp.name).rglob("evil.ini")))
+        with self.assertRaisesRegex(ValueError, "password"):  # encrypted file list
+            Z.find_inis(self.save("p.rar", b"Rar!\x1a\7\1\0" + b"0000" + bytes([5, 4, 0, 0, 0, 0])))
+        old = b"Rar!\x1a\7\0" + struct.pack("<HBHH6x", 0, 0x73, 0x80, 13)
+        with self.assertRaisesRegex(ValueError, "password"):  # RAR 4
+            Z.find_inis(self.save("p4.rar", old))
+        Z._tools = lambda: []
+        with self.assertRaisesRegex(ValueError, "Install"):
+            Z.find_inis(self.save("none.rar", stored_rar(self.FILES)))
 
 
 @unittest.skipUnless(bpy, "needs Blender's bpy module")
